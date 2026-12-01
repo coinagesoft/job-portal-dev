@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import SubUserViewOnlyGuard from "@/components/SubUserViewOnlyGuard.js";
+import DocumentPreviewModal from "@/components/DocumentPreviewModal.js";
 import {
   getVerification,
   uploadDocument,
@@ -188,9 +189,15 @@ const EmployerVerificationPage = () => {
     }
   };
 
+  // Preview opens inside the portal (popup) instead of a new tab.
+  const [previewDoc, setPreviewDoc] = useState(null);
+
   const handleView = (doc) => {
     if (doc.fileUrl) {
-      window.open(doc.fileUrl, "_blank", "noopener,noreferrer");
+      setPreviewDoc({
+        url: doc.fileUrl,
+        title: doc.documentType || doc.documentName || "Document Preview",
+      });
     }
   };
 
@@ -1295,6 +1302,14 @@ const EmployerVerificationPage = () => {
           </div>
         </section>
       </main>
+
+      {previewDoc && (
+        <DocumentPreviewModal
+          fileUrl={previewDoc.url}
+          title={previewDoc.title}
+          onClose={() => setPreviewDoc(null)}
+        />
+      )}
     </SubUserViewOnlyGuard>
   );
 };
