@@ -229,7 +229,7 @@ function CompanyDetailsContent() {
   //   Onshore + outside India -> POE Licence
   //   Offshore                -> RPSL Licence / Registration Certificate
   //   Onshore + India         -> none required (shown only if verified)
-  // Each entry: { code, label, status: "Verified" | "Pending" | "Not Available", verifiedWith }
+  // Each entry: { code, label, status: "Verified" | "Pending" | "Rejected" | "Not Available", verifiedWith }
   const licenceItems = Array.isArray(companyInfo.licences)
     ? companyInfo.licences.map((licence) => ({
         icon: "updated",
@@ -241,7 +241,9 @@ function CompanyDetailsContent() {
               : "Verified"
             : licence.status === "Pending"
               ? "Pending Verification"
-              : "Not Available",
+              : licence.status === "Rejected"
+                ? "Rejected"
+                : "Not Available",
       }))
     : // Older API responses without the `licences` list: keep the previous cards.
       [
@@ -327,9 +329,15 @@ function CompanyDetailsContent() {
         {
           icon: "updated",
           label: "GST Registration",
-          value: companyInfo.gstRegistered
-            ? "Verified"
-            : "Not Verified",
+          // Mirrors the admin's decision on the GST Certificate.
+          value:
+            companyInfo.gstStatus === "Verified" || companyInfo.gstRegistered
+              ? "Verified"
+              : companyInfo.gstStatus === "Pending"
+                ? "Pending Verification"
+                : companyInfo.gstStatus === "Rejected"
+                  ? "Rejected"
+                  : "Not Verified",
         },
         ...licenceItems,
         {
