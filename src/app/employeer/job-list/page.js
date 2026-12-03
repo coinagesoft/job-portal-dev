@@ -7,6 +7,7 @@ import { useSelector } from "react-redux";
 import styles from "./joblist.module.css";
 import JobPreviewModal from "@/components/JobPreviewModal";
 import { mapResumeToForm } from "@/utils/jobFormMapper";
+import { formatCurrencyAmount } from "@/utils/currency";
 import companyProfileService from "@/services/recruiter/companyProfileService";
 import { getEmployerId } from "@/utils/authHelper";
 
@@ -909,8 +910,8 @@ const EmployerJobListPage = () => {
     style={{ color: "#ffa300" }}
   />
 
-  ₹{job.salaryMin?.toLocaleString()} - ₹
-  {job.salaryMax?.toLocaleString()}
+  {formatCurrencyAmount(job.salaryMin, job.salaryCurrency)} -{" "}
+  {formatCurrencyAmount(job.salaryMax, job.salaryCurrency)}
 
   {job.salaryPeriod && (
     <span>

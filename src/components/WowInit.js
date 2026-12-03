@@ -14,6 +14,11 @@ export default function WowInit() {
     const initWow = () => {
       if (typeof window !== 'undefined' && window.WOW) {
         try {
+          // Stop the previous instance first – every WOW.init() starts its own
+          // setInterval, so without this they pile up on each page change.
+          if (window.__wowInstance && typeof window.__wowInstance.stop === 'function') {
+            window.__wowInstance.stop();
+          }
           const wow = new window.WOW({
             boxClass: 'wow',
             animateClass: 'animated',
@@ -21,6 +26,7 @@ export default function WowInit() {
             mobile: true,
             live: false,
           });
+          window.__wowInstance = wow;
           wow.init();
         } catch (e) {
           console.warn('WOW.js initialization failed:', e);
@@ -32,7 +38,7 @@ export default function WowInit() {
     };
 
     // Wait for the browser to finish any pending paint/hydration
-    timeoutId = setTimeout(initWow, 50);
+    timeoutId = setTimeout(initWow, 300);
 
     return () => {
       if (timeoutId) clearTimeout(timeoutId);
@@ -41,4 +47,3 @@ export default function WowInit() {
 
   return null;
 }
-

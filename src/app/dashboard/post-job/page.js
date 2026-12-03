@@ -2550,7 +2550,7 @@ function Step5({ go, jobForm, setJobForm, onSubmit, errors, }) {
         {/* ── ONSHORE fields ── */}
         {isOnshore && (
           <>
-            <Field label="City" required>
+            <Field label="City">
               <input
                 className={styles.control}
                 value={jobForm.OnshoreCity}
@@ -2560,7 +2560,7 @@ function Step5({ go, jobForm, setJobForm, onSubmit, errors, }) {
               />
             </Field>
 
-            <Field label="State / Province" required>
+            <Field label="State / Province">
               <Combobox
                 value={jobForm.OnshoreState}
                 onChange={(v) => setJobForm((p) => ({ ...p, OnshoreState: v }))}

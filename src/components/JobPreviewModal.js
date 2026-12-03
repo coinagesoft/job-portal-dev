@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect } from "react";
+import { formatCurrencyAmount } from "@/utils/currency";
 
 /* Turn backend enum-style values (Regular_Hiring, Full_Time) into readable text */
 const humanize = (s) => {
@@ -9,12 +10,8 @@ const humanize = (s) => {
   return s.replace(/_/g, " ");
 };
 
-const fmtMoney = (n, currency) => {
-  if (n === null || n === undefined || n === "") return null;
-  const num = Number(n);
-  if (Number.isNaN(num)) return null;
-  return `${currency || ""} ${num.toLocaleString()}`.trim();
-};
+// Shows the job's own currency symbol (USD -> $, INR -> ₹ ...).
+const fmtMoney = (n, currency) => formatCurrencyAmount(n, currency);
 
 function Row({ label, value }) {
   if (value === null || value === undefined || value === "") return null;

@@ -144,7 +144,7 @@ const HeroSearch = ({ jobs = [] }) => {
 
             {/* DESCRIPTION */}
             <div
-              className="font-sm color-text-paragraph-2 mt-10 wow animate__animated animate__fadeInUp"
+              className="font-sm color-text-paragraph-2 mt-10 wow animate__animated animate__fadeInUp" suppressHydrationWarning
               data-wow-delay=".1s"
             >
               Explore verified openings across maritime, industrial,
@@ -156,7 +156,7 @@ const HeroSearch = ({ jobs = [] }) => {
 
             {/* SEARCH FORM */}
             <div
-              className="form-find text-start mt-40 wow animate__animated animate__fadeInUp"
+              className="form-find text-start mt-40 wow animate__animated animate__fadeInUp" suppressHydrationWarning
               data-wow-delay=".2s"
             >
               <form
