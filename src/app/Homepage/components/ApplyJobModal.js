@@ -16,6 +16,7 @@ import { getSkills } from "@/services/candidate/skillsService";
 import { getWorkExperience } from "@/services/candidate/workExperienceService";
 import { getEducation } from "@/services/candidate/educationService";
 import { getLanguages } from "@/services/candidate/languagesService";
+import CandidateMembershipModal from "@/components/CandidateMembershipModal";
 
 
 // Formats a "YYYY-MM-DD" (or full ISO) date string into "Mon YYYY" for the
@@ -67,6 +68,8 @@ const ApplyJobModal = ({ showModal = false, setShowModal, job }) => {
   // Apply requirements + screening questions fetched from the API.
   const [applyDetails, setApplyDetails] = useState(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [retryApplyAfterPayment, setRetryApplyAfterPayment] = useState(false);
 
   const [requiredDocumentFiles, setRequiredDocumentFiles] = useState({});
   const [uploadingDocument, setUploadingDocument] = useState(null);
@@ -195,6 +198,12 @@ const ApplyJobModal = ({ showModal = false, setShowModal, job }) => {
           if (typeof setShowModal === "function") {
             setShowModal(false);
           }
+          return;
+        }
+
+        if (response.data?.paymentRequired) {
+          setRetryApplyAfterPayment(false);
+          setShowPaymentModal(true);
         }
       } catch (err) {
         console.error("Failed to load apply questions", err);
@@ -536,6 +545,15 @@ const ApplyJobModal = ({ showModal = false, setShowModal, job }) => {
       console.log("ERROR DATA:", error.response?.data);
       console.log("STATUS:", error.response?.status);
 
+      if (
+        error?.response?.status === 402 ||
+        error?.response?.data?.paymentRequired
+      ) {
+        setRetryApplyAfterPayment(true);
+        setShowPaymentModal(true);
+        return;
+      }
+
       showToast(
         error.response?.data?.message ||
         "Failed to apply",
@@ -543,7 +561,46 @@ const ApplyJobModal = ({ showModal = false, setShowModal, job }) => {
       );
     }
   };
+
+  const handleMembershipActivated = async () => {
+    setShowPaymentModal(false);
+    try {
+      if (job?.jobId) {
+        const refreshed = await getApplyQuestions(job.jobId);
+        setApplyDetails(refreshed.data);
+      }
+    } catch (err) {
+      console.error("Failed to refresh apply details after payment", err);
+    }
+
+    if (retryApplyAfterPayment) {
+      setRetryApplyAfterPayment(false);
+      await submitApplication();
+    }
+  };
+
+  const handlePaymentModalClose = () => {
+    setShowPaymentModal(false);
+    if (applyDetails?.paymentRequired || retryApplyAfterPayment) {
+      setRetryApplyAfterPayment(false);
+      closeModal();
+    }
+  };
+
   if (!showModal || !isCandidateLoggedIn) return null;
+
+  if (showPaymentModal) {
+    return (
+      <CandidateMembershipModal
+        show={showPaymentModal}
+        onClose={handlePaymentModalClose}
+        onActivated={handleMembershipActivated}
+        candidateName={candidateName}
+        candidateEmail={profile?.email || ""}
+        candidatePhone={profile?.mobileNumber || ""}
+      />
+    );
+  }
 
   return (
     <>

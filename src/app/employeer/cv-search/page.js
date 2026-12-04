@@ -220,14 +220,6 @@ const createProfileHighlightTags = (candidate) => {
     });
   }
 
-  // Skills
-  (candidate.skills ?? []).slice(0, 2).forEach((skill) => {
-    tags.push({
-      label: skill,
-      tone: "neutral",
-    });
-  });
-
   // Remove duplicates
   const dedupe = new Set();
 
@@ -722,6 +714,7 @@ const KeywordInput = ({
 
 const EmployerCvSearchPage = () => {
   const [cvCandidates, setCvCandidates] = useState([]);
+  const [completionById, setCompletionById] = useState({});
   const [totalCandidates, setTotalCandidates] = useState(0);
   const [dashboard, setDashboard] = useState(null);
   const [filterOptions, setFilterOptions] = useState(null);
@@ -857,6 +850,39 @@ const EmployerCvSearchPage = () => {
 
       setCvCandidates(candidateList);
       setTotalCandidates(totalCount);
+
+      // Fetch profile completion % for candidates that don't include it in the search payload
+      const missingIds = candidateList
+        .filter(
+          (c) =>
+            c.candidateId &&
+            c.profileCompletionPct == null &&
+            c.completionPct == null &&
+            c.overallPct == null
+        )
+        .map((c) => c.candidateId);
+
+      if (missingIds.length > 0) {
+        Promise.all(
+          missingIds.map(async (id) => {
+            try {
+              const res = await getProfileCompletion(id);
+              const pct = res?.data?.data?.overallPct;
+              return pct != null ? [id, pct] : null;
+            } catch {
+              return null;
+            }
+          })
+        ).then((entries) => {
+          const valid = entries.filter(Boolean);
+          if (valid.length > 0) {
+            setCompletionById((prev) => ({
+              ...prev,
+              ...Object.fromEntries(valid),
+            }));
+          }
+        });
+      }
     } catch (error) {
       console.error(error);
     } finally {
@@ -1361,17 +1387,63 @@ const EmployerCvSearchPage = () => {
                               </div>
                             </div>
 
-                            <div className="col-lg-5 text-start text-md-end pr-60 col-md-5 col-sm-12">
-                              <div className="cv-search-profile-tags">
-                                {profileHighlightTags.map((tag) => (
-                                  <span
-                                    key={`${candidate.candidateId}-${tag.label}`}
-                                    className={`cv-search-highlight-tag cv-search-highlight-tag-${tag.tone}`}
-                                  >
-                                    {tag.label}
-                                  </span>
-                                ))}
-                              </div>
+                            <div className="col-lg-5 col-md-5 col-sm-12 text-start text-md-end cv-search-card-location-col">
+                              {(() => {
+                                const loc =
+                                  candidate.currentLocation ||
+                                  [candidate.currentCity, candidate.currentState]
+                                    .filter(Boolean)
+                                    .join(", ");
+                                return loc ? (
+                                  <div className="cv-search-card-location" title={loc}>
+                                    <i className="fi-rr-marker" />
+                                    <span style={{ color: "#6b7280", fontWeight: 500, flexShrink: 0 }}>
+                                      Current location:
+                                    </span>
+                                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                      {loc}
+                                    </span>
+                                  </div>
+                                ) : null;
+                              })()}
+
+                              {(() => {
+                                const pct =
+                                  candidate.profileCompletionPct ??
+                                  candidate.completionPct ??
+                                  candidate.overallPct ??
+                                  completionById[candidate.candidateId];
+                                if (pct == null) return null;
+                                const rounded = Math.max(
+                                  0,
+                                  Math.min(100, Math.round(Number(pct) || 0)),
+                                );
+                                const isHigh = rounded >= 80;
+                                return (
+                                  <div style={{ marginTop: "8px" }}>
+                                    <span
+                                      style={{
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                        gap: "6px",
+                                        padding: "4px 12px",
+                                        borderRadius: "999px",
+                                        background: isHigh ? "#e7f9ed" : "#fff7ea",
+                                        border: isHigh
+                                          ? "1px solid #b9e8c8"
+                                          : "1px solid rgba(255, 163, 0, 0.3)",
+                                        color: isHigh ? "#0f7a44" : "#c57600",
+                                        fontSize: "12px",
+                                        fontWeight: 700,
+                                        margin: 0,
+                                      }}
+                                    >
+                                      <i className="fi-rr-stats" style={{ fontSize: "12px", margin: 0 }} />
+                                      Profile status: {rounded}% complete
+                                    </span>
+                                  </div>
+                                );
+                              })()}
                             </div>
                           </div>
 

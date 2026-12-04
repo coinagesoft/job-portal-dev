@@ -1273,6 +1273,39 @@ textarea.form-control {
   margin-bottom: 10px;
 }
 
+.card-grid-2.cv-search-candidate-card .cv-search-card-location-col {
+  padding: 30px 32px 0 12px;
+}
+
+.cv-search-card-location {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: #f8fafc;
+  border: 1px solid rgba(18, 35, 89, 0.1);
+  color: #122359;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+  max-width: 100%;
+  transition: all 0.25s ease;
+}
+
+.cv-search-card-location i {
+  color: #ff9900 !important;
+  font-size: 14px !important;
+  margin: 0 !important;
+  flex-shrink: 0;
+}
+
+@media (max-width: 767.98px) {
+  .card-grid-2.cv-search-candidate-card .cv-search-card-location-col {
+    padding: 0 32px 12px 32px;
+  }
+}
+
 .cv-search-highlight-tag {
   display: inline-flex;
   align-items: center;

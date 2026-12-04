@@ -5,17 +5,13 @@
 // for how/when this gets called.
 
 import api from "../api";
-import { getCandidateId } from "@/utils/authHelper";
 
 export const getCandidateLocation = () => {
-  const candidateId = getCandidateId();
-  return api.get(`/api/candidate/profile/location?candidateId=${candidateId}`);
+  return api.get("/api/candidate/profile/location");
 };
 
 export const updateCandidateLocation = ({ latitude, longitude, permissionGranted = true }) => {
-  const candidateId = getCandidateId();
-
-  return api.put(`/api/candidate/profile/location?candidateId=${candidateId}`, {
+  return api.put("/api/candidate/profile/location", {
     latitude,
     longitude,
     permissionGranted,

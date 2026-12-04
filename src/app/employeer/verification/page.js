@@ -57,6 +57,7 @@ const EmployerVerificationPage = () => {
   const [uploadRequestId, setUploadRequestId] = useState(null);
   const [customDocName, setCustomDocName] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
   const [uploadMsg, setUploadMsg] = useState(null);
   const fileInputRef = useRef(null);
 
@@ -113,9 +114,8 @@ const EmployerVerificationPage = () => {
     fileInputRef.current?.click();
   };
 
-  const handleFileSelected = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const processSelectedFile = async (file) => {
+    if (!file) return false;
 
     // Basic client-side guard (max 5 MB, PDF or image)
     const maxBytes = 5 * 1024 * 1024;
@@ -128,13 +128,11 @@ const EmployerVerificationPage = () => {
       lowerType.startsWith("image/");
     if (file.size > maxBytes) {
       setUploadMsg({ type: "error", text: "File exceeds 5 MB limit." });
-      e.target.value = "";
-      return;
+      return false;
     }
     if (!typeOk) {
       setUploadMsg({ type: "error", text: "Only PDF or image files (JPG, PNG, WEBP, etc.) are allowed." });
-      e.target.value = "";
-      return;
+      return false;
     }
 
     try {
@@ -185,8 +183,15 @@ const EmployerVerificationPage = () => {
       setUploadMsg({ type: "error", text: "Upload failed. Please try again." });
     } finally {
       setUploading(false);
-      e.target.value = "";
     }
+    return true;
+  };
+
+  const handleFileSelected = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await processSelectedFile(file);
+    e.target.value = "";
   };
 
   // Preview opens inside the portal (popup) instead of a new tab.
@@ -1190,22 +1195,53 @@ const EmployerVerificationPage = () => {
 
                 <div
                   style={{
-                    border: "2px dashed rgba(255,163,0,0.35)",
+                    border: `2px dashed ${isDragging ? "#ffa300" : "rgba(255,163,0,0.35)"}`,
                     borderRadius: "24px",
                     padding: "50px 30px",
                     textAlign: "center",
-                    background: "#fffdf9",
+                    background: isDragging ? "#fff7ea" : "#fffdf9",
                     cursor: uploading ? "wait" : "pointer",
                     transition: "all .35s ease",
                   }}
                   onClick={uploading ? undefined : handleBrowseClick}
+                  onDragEnter={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!uploading) setIsDragging(true);
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!uploading && !isDragging) setIsDragging(true);
+                  }}
+                  onDragLeave={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!e.currentTarget.contains(e.relatedTarget)) {
+                      setIsDragging(false);
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setIsDragging(false);
+                    if (uploading) return;
+                    const dropped = e.dataTransfer?.files?.[0];
+                    if (dropped) {
+                      processSelectedFile(dropped);
+                    }
+                  }}
                   onMouseEnter={(e) => {
-                    e.currentTarget.style.borderColor = "#ffa300";
-                    e.currentTarget.style.background = "#fff7ea";
+                    if (!isDragging) {
+                      e.currentTarget.style.borderColor = "#ffa300";
+                      e.currentTarget.style.background = "#fff7ea";
+                    }
                   }}
                   onMouseLeave={(e) => {
-                    e.currentTarget.style.borderColor = "rgba(255,163,0,0.35)";
-                    e.currentTarget.style.background = "#fffdf9";
+                    if (!isDragging) {
+                      e.currentTarget.style.borderColor = "rgba(255,163,0,0.35)";
+                      e.currentTarget.style.background = "#fffdf9";
+                    }
                   }}
                 >
                   <div
@@ -1233,7 +1269,11 @@ const EmployerVerificationPage = () => {
                       marginBottom: "8px",
                     }}
                   >
-                    {uploading ? "Uploading…" : "Click to select a document"}
+                    {uploading
+                      ? "Uploading…"
+                      : isDragging
+                        ? "Drop document here to upload"
+                        : "Drag & drop a document here, or click to select"}
                   </p>
 
                   <p

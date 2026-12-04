@@ -3,6 +3,7 @@ import { useState, useRef, Suspense, useEffect, useMemo } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Script from "next/script";
 import Preloader from "@/app/Homepage/components/Preloader";
+import DocumentDropzone from "@/components/DocumentDropzone";
 import { useToast } from "@/components/Toast";
 import { Country, State, City } from "country-state-city";
 import {
@@ -16,13 +17,8 @@ import {
   registerCandidate,
   sendOtp,
   verifyOtp,
-  createCandidateOrder,
-  createCandidatePayPalOrder,
-  captureCandidatePayPal,
   googleLogin,
   linkedInLogin,
-  validateCandidateCoupon,
-  getCandidatePlan,
 } from "@/services/candidate/candidateAuthService";
 import {
   registerWithGoogle,
@@ -1086,123 +1082,12 @@ function CandidateForm() {
     verified: false,
     userVal: "",
   });
-  const [paymentData, setPaymentData] = useState({
-    planId: null,
-    razorpayOrderId: "",
-    razorpayPaymentId: "",
-    razorpaySignature: "",
-    payPalOrderId: ""
-  });
-
-  // ── Payment gateway, decided by the server from the visitor's IP ──
-  // India -> Razorpay (INR). Everywhere else -> PayPal (plan currency).
-  // The backend enforces the same rule, this only drives what we show.
-  const [visitor, setVisitor] = useState(null);
-  const [visitorLoaded, setVisitorLoaded] = useState(false);
-  const isPayPal = visitor?.paymentGateway === "PayPal";
-  const payCurrency = isPayPal ? visitor?.currency || "USD" : "INR";
-  const [payPalReady, setPayPalReady] = useState(false);
-  const payPalContainerRef = useRef(null);
-  const payPalCtxRef = useRef({});
-
-  const [couponCode, setCouponCode] = useState("");
-  const [couponApplied, setCouponApplied] = useState(false);
-  const [couponLoading, setCouponLoading] = useState(false);
-  const [couponMessage, setCouponMessage] = useState("");
-  const [couponDiscount, setCouponDiscount] = useState(0);
-  const [couponFinalAmount, setCouponFinalAmount] = useState(null);
 
   const [terms, setTerms] = useState(false);
-  const [payStatus, setPayStatus] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [paymentMessage, setPaymentMessage] = useState("");
   const [registering, setRegistering] = useState(false);
   const isSocialVerified = !!socialAuth;
   const set = (k, v) => setForm((p) => ({ ...p, [k]: v }));
 
-  const [candidatePlan, setCandidatePlan] = useState(null);
-  const [planLoading, setPlanLoading] = useState(false);
-
-  const fetchPlan = async () => {
-    try {
-      setPlanLoading(true);
-      // PayPal visitors: the pricing region comes from the server's IP lookup
-      // (backend region codes like "us", "gb"). India (Razorpay): the "in" plans.
-      const region = isPayPal ? visitor.region : "in";
-      let response = await getCandidatePlan(region);
-      let list = response.data || [];
-      // Fallback for India only. Never for PayPal: charging another region's
-      // plan would be rejected by the server.
-      if (list.length === 0 && !isPayPal) {
-        response = await getCandidatePlan("");
-        list = response.data || [];
-      }
-      if (list.length > 0) {
-        const activePlan = list.find((p) => p.isActive) || list[0];
-        setCandidatePlan(activePlan);
-      } else {
-        setCandidatePlan(null);
-      }
-    } catch (err) {
-      console.error("Failed to fetch candidate plan:", err);
-      setCandidatePlan(null);
-    } finally {
-      setPlanLoading(false);
-    }
-  };
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await getPaymentRegion();
-        const d = res?.data?.data ?? res?.data;
-        if (!cancelled && d?.paymentGateway) setVisitor(d);
-      } catch (err) {
-        console.error("Failed to detect payment region:", err);
-      } finally {
-        if (!cancelled) setVisitorLoaded(true);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // Load the PayPal JS SDK only for visitors outside India.
-  useEffect(() => {
-    if (!isPayPal) return;
-    const clientId = process.env.NEXT_PUBLIC_PAYPAL_CLIENT_ID;
-    if (!clientId) {
-      setPaymentMessage("PayPal is not configured (missing NEXT_PUBLIC_PAYPAL_CLIENT_ID).");
-      return;
-    }
-    if (window.paypal) {
-      setPayPalReady(true);
-      return;
-    }
-    const script = document.createElement("script");
-    script.src = `https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(
-      clientId
-    )}&currency=${encodeURIComponent(payCurrency)}&intent=capture&components=buttons`;
-    script.async = true;
-    script.onload = () => setPayPalReady(true);
-    script.onerror = () => setPaymentMessage("Could not load PayPal. Please refresh and try again.");
-    document.body.appendChild(script);
-  }, [isPayPal, payCurrency]);
-
-  useEffect(() => {
-    // Wait for the gateway/region so the right plan (and price) is shown.
-    if (!visitorLoaded) return;
-    fetchPlan();
-
-    // Clear coupon when country/region changes
-    setCouponCode("");
-    setCouponApplied(false);
-    setCouponMessage("");
-    setCouponDiscount(0);
-    setCouponFinalAmount(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form.countryCode, visitorLoaded, isPayPal, visitor?.region]);
   useEffect(() => {
     const pending = sessionStorage.getItem("linkedinVerifiedState");
     if (pending) {
@@ -1336,286 +1221,16 @@ function CandidateForm() {
     }
   };
 
-  // Razorpay test payment ₹100
-  const handlePay = async () => {
-    try {
-      setLoading(true);
+  const canSubmit =
+    form.name.trim().length > 0 &&
+    (mobileOtp.verified || emailOtp.verified || !!socialAuth) &&
+    terms;
 
-      const key =
-        process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "";
-
-      if (typeof window === "undefined") {
-        setLoading(false);
-        return;
-      }
-
-      if (!window.Razorpay) {
-        setLoading(false);
-
-        setPaymentMessage(
-          "Razorpay SDK missing."
-        );
-
-        return;
-      }
-
-      // Create order from backend. The pricing region is fixed server-side
-      // (India), and the server refuses Razorpay for visitors outside India.
-      const orderResponse =
-        await createCandidateOrder({
-          couponCode: couponApplied
-            ? couponCode.trim().toUpperCase()
-            : null,
-        });
-
-      const order = orderResponse.data;
-
-      if (!order.success) {
-        setLoading(false);
-
-        setPaymentMessage(
-          order.message || "Unable to create payment order."
-        );
-
-        return;
-      }
-
-      const activeKey = order.razorpayKeyId || key;
-      if (!activeKey) {
-        setLoading(false);
-        setPaymentMessage("Razorpay key missing.");
-        return;
-      }
-
-      const options = {
-        key: activeKey,
-
-        amount: order.finalAmountPaise,
-
-        currency: order.currency,
-
-        order_id: order.orderId,
-
-        name: "Job Box",
-
-        description: "Candidate Registration Fee",
-
-        handler: function (response) {
-
-          console.log("RAZORPAY RESPONSE", response);
-
-          const paymentInfo = {
-            // The backend re-validates this PlanId on submit-registration
-            // (see CandidateAuthService.RegisterAsync) — without it, PlanId
-            // defaults to an empty Guid and the plan lookup fails with
-            // "Selected membership plan is no longer available."
-            planId: order.planId,
-            razorpayOrderId: response.razorpay_order_id,
-            razorpayPaymentId: response.razorpay_payment_id,
-            razorpaySignature: response.razorpay_signature,
-          };
-
-          setPaymentData(paymentInfo);
-
-          setPayStatus("success");
-
-          setPaymentMessage(
-            `Payment successful. Reference: ${response.razorpay_payment_id}`
-          );
-
-          setLoading(false);
-
-          // Payment succeeded — complete registration right away instead of
-          // requiring a second click on "Create Account & Get Started".
-          handleCandidateSubmit(paymentInfo);
-        },
-
-        prefill: {
-          name: form.name,
-          contact: form.mobile,
-          email: form.email,
-        },
-
-        theme: {
-          color: "#ff9900",
-        },
-
-        modal: {
-          ondismiss: () => {
-            setLoading(false);
-
-            setPaymentMessage(
-              "Payment window closed before completion."
-            );
-          },
-        },
-      };
-
-      const rzp = new window.Razorpay(options);
-
-      rzp.open();
-
-    } catch (error) {
-
-      console.error(
-        "Razorpay initialization error",
-        error
-      );
-
-      setLoading(false);
-
-      setPaymentMessage(
-        error?.response?.data?.message ||
-        "Payment initialization failed."
-      );
-
-    }
-  };
-
-  // ── PayPal (outside India) ─────────────────────────────────────
-  // The PayPal order is bound to the credential this registration will present:
-  // the OTP token (mobile/email) or the Google/LinkedIn access token.
-  // Latest values for the PayPal button callbacks, which are created once.
-  payPalCtxRef.current = {
-    otpToken,
-    socialAuth,
-    couponApplied,
-    couponCode,
-    terms,
-    planId: candidatePlan?.planId,
-  };
-
-  const payPalCredential = () => {
-    const ctx = payPalCtxRef.current;
-    return ctx.socialAuth
-      ? { accessToken: ctx.socialAuth.accessToken }
-      : { otpToken: ctx.otpToken };
-  };
-
-  const payPalOrderMetaRef = useRef({});
-
-  const payPalCreateOrder = async () => {
-    const ctx = payPalCtxRef.current;
-
-    const res = await createCandidatePayPalOrder({
-      ...payPalCredential(),
-      couponCode: ctx.couponApplied ? ctx.couponCode.trim().toUpperCase() : null,
-    });
-
-    const order = res.data;
-
-    if (!order?.success || !order.payPalOrderId) {
-      throw new Error(order?.message || "Unable to create PayPal order.");
-    }
-
-    payPalOrderMetaRef.current = { planId: order.planId };
-    return order.payPalOrderId;
-  };
-
-  const payPalOnApprove = async (approval) => {
-    try {
-      setLoading(true);
-
-      const res = await captureCandidatePayPal({
-        ...payPalCredential(),
-        payPalOrderId: approval.orderID,
-      });
-
-      if (!res.data?.success) {
-        throw new Error(res.data?.message || "PayPal payment could not be confirmed.");
-      }
-
-      const paymentInfo = {
-        planId: payPalOrderMetaRef.current.planId || payPalCtxRef.current.planId,
-        razorpayOrderId: "",
-        razorpayPaymentId: "",
-        razorpaySignature: "",
-        payPalOrderId: approval.orderID,
-      };
-
-      setPaymentData(paymentInfo);
-      setPayStatus("success");
-      setPaymentMessage(`Payment successful. Reference: ${approval.orderID}`);
-      setLoading(false);
-
-      // Payment captured — complete registration right away.
-      handleCandidateSubmit(paymentInfo);
-    } catch (err) {
-      setLoading(false);
-      const msg =
-        err?.response?.data?.message ||
-        err?.message ||
-        "PayPal payment could not be confirmed.";
-      setPaymentMessage(msg);
-      showToast(msg, "error");
-    }
-  };
-
-  const canShowPayment = mobileOtp.verified || emailOtp.verified;
-
-  const showPayPalButtons =
-    canShowPayment &&
-    isPayPal &&
-    payPalReady &&
-    payStatus !== "success" &&
-    !!candidatePlan?.planId;
-
-  useEffect(() => {
-    if (!showPayPalButtons || !payPalContainerRef.current || !window.paypal) return;
-
-    const buttons = window.paypal.Buttons({
-      style: { layout: "vertical", shape: "rect", label: "pay" },
-      onClick: (_d, actions) => {
-        if (!payPalCtxRef.current.terms) {
-          showToast("Please accept the Terms of Service to continue.", "warning");
-          return actions.reject();
-        }
-        return actions.resolve();
-      },
-      createOrder: payPalCreateOrder,
-      onApprove: payPalOnApprove,
-      onCancel: () => setPaymentMessage("Payment window closed before completion."),
-      onError: (err) => {
-        console.error("PayPal error", err);
-        const msg =
-          err?.response?.data?.message ||
-          err?.message ||
-          "PayPal payment failed. Please try again.";
-        setPaymentMessage(msg);
-        showToast(msg, "error");
-      },
-    });
-
-    buttons.render(payPalContainerRef.current).catch((e) => {
-      console.error("PayPal buttons render failed", e);
-    });
-
-    return () => {
-      try {
-        buttons.close();
-      } catch (e) {
-        /* already closed */
-      }
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showPayPalButtons, candidatePlan?.planId, couponApplied]);
-
-
-  const canSubmit = canShowPayment && terms && payStatus === "success";
-
-  // paymentOverride lets the Razorpay success handler pass the just-received
-  // razorpayOrderId/PaymentId/Signature straight through, since React state
-  // (paymentData) hasn't re-rendered yet at that point in the callback.
-  const handleCandidateSubmit = async (paymentOverride) => {
+  const handleCandidateSubmit = async () => {
     setAttemptSubmit(true);
 
     if (!form.name.trim()) {
       showToast("Please enter your full name.", "error");
-      return;
-    }
-
-    if (!terms) {
-      showToast("Please accept the Terms of Service to continue.", "error");
       return;
     }
 
@@ -1636,7 +1251,10 @@ function CandidateForm() {
       }
     }
 
-    const payInfo = paymentOverride || paymentData;
+    if (!terms) {
+      showToast("Please accept the Terms of Service to continue.", "error");
+      return;
+    }
 
     try {
       setRegistering(true);
@@ -1651,19 +1269,12 @@ function CandidateForm() {
           mobileNumber: form.mobile ? form.mobile.replace(/\D/g, "") : null,
           countryCode: form.mobile ? form.countryCode : null,
           termsAccepted: terms,
-          planId: payInfo.planId,
-          // The server re-validates the coupon and the amount that was paid.
-          couponCode: couponApplied
-            ? couponCode.trim().toUpperCase()
-            : null,
-          razorpayOrderId: payInfo.razorpayOrderId,
-          razorpayPaymentId: payInfo.razorpayPaymentId,
-          razorpaySignature: payInfo.razorpaySignature,
-          payPalOrderId: payInfo.payPalOrderId || "",
         });
 
         if (response.data.success) {
-          localStorage.setItem("token", response.data.token);
+          if (response.data.token) {
+            localStorage.setItem("token", response.data.token);
+          }
           showToast(response.data.message, "success");
           setTimeout(() => router.push("/Login"), 1000);
         } else {
@@ -1672,24 +1283,13 @@ function CandidateForm() {
         return;
       }
 
-      // existing OTP-based path — unchanged
+      // Free OTP-based registration
       const response = await registerCandidate({
         fullName: form.name,
         mobileNumber: form.mobile.replace(/\D/g, ""),
         countryCode: form.countryCode,
         email: form.email,
         otpToken,
-        planId: payInfo.planId,
-
-        // Send the coupon used for this payment
-        couponCode: couponApplied
-          ? couponCode.trim().toUpperCase()
-          : null,
-
-        razorpayOrderId: payInfo.razorpayOrderId,
-        razorpayPaymentId: payInfo.razorpayPaymentId,
-        razorpaySignature: payInfo.razorpaySignature,
-        payPalOrderId: payInfo.payPalOrderId || "",
         termsAccepted: terms,
       });
 
@@ -1738,7 +1338,7 @@ function CandidateForm() {
             }));
             setEmailOtp((p) => ({ ...p, sent: true, verified: true }));
             setSocialAuth({ provider: "google", accessToken: tokenResponse.access_token });
-            showToast("Google account verified. Complete payment to finish.", "success");
+            showToast("Google account verified. Click Create Account to finish registration.", "success");
           } else {
             showToast(response.data.message, "error");
           }
@@ -1842,247 +1442,41 @@ function CandidateForm() {
         )}
       </Field>
 
-      {canShowPayment && payStatus !== "success" && (
-        <div style={{ marginBottom: 14 }}>
-          <label
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              cursor: "pointer",
-              fontSize: "var(--font-sm)",
-              color: "var(--color-text-secondary)",
-            }}
-          >
-            <input
-              type="checkbox"
-              checked={terms}
-              onChange={(e) => setTerms(e.target.checked)}
-              style={{ width: 16, height: 16 }}
-            />
-            I agree to the Terms of Service and Privacy Policy
-          </label>
-        </div>
-      )}
+      <div style={{ marginBottom: 14 }}>
+        <label
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            cursor: "pointer",
+            fontSize: "var(--font-sm)",
+            color: "var(--color-text-secondary)",
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={terms}
+            onChange={(e) => setTerms(e.target.checked)}
+            style={{ width: 16, height: 16 }}
+          />
+          I agree to the Terms of Service and Privacy Policy
+        </label>
+      </div>
 
-      {canShowPayment && (
-        <Field label="Coupon Code">
-          <div style={{ display: "flex", gap: 8 }}>
-            <Input
-              placeholder="Enter coupon code"
-              value={couponCode}
-              disabled={couponApplied || couponLoading || loading}
-              onChange={(e) => {
-                setCouponCode(e.target.value.toUpperCase());
-                setCouponApplied(false);
-                setCouponMessage("");
-                setCouponDiscount(0);
-                setCouponFinalAmount(null);
-              }}
-              style={{
-                flex: 1,
-                textTransform: "uppercase",
-              }}
-            />
-
-            <Btn
-              variant={couponApplied ? "success" : "primary"}
-              disabled={
-                !couponCode.trim() ||
-                couponLoading ||
-                couponApplied ||
-                loading
-              }
-              onClick={async () => {
-                if (!couponCode.trim()) {
-                  setCouponMessage("Please enter a coupon code.");
-                  return;
-                }
-
-                if (!candidatePlan?.planId) {
-                  setCouponMessage("Membership plan is not available.");
-                  return;
-                }
-
-                try {
-                  setCouponLoading(true);
-                  setCouponMessage("");
-
-                  // Coupons are matched against the plan's own pricing region.
-                  const region =
-                    candidatePlan.region ||
-                    (isPayPal ? visitor?.region : "in") ||
-                    "in";
-
-                  const response = await validateCandidateCoupon({
-                    code: couponCode.trim().toUpperCase(),
-                    planType: "Candidate",
-                    planId: candidatePlan.planId,
-                    region,
-                  });
-
-                  const result = response?.data ?? response;
-
-                  if (!result?.isValid) {
-                    setCouponApplied(false);
-                    setCouponDiscount(0);
-                    setCouponFinalAmount(null);
-                    setCouponMessage(
-                      result?.message || "Invalid or expired coupon."
-                    );
-                    return;
-                  }
-
-                  setCouponApplied(true);
-                  setCouponDiscount(Number(result.discountAmount || 0));
-                  setCouponFinalAmount(Number(result.finalAmount || 0));
-                  setCouponMessage(
-                    result.message || "Coupon applied successfully."
-                  );
-                } catch (error) {
-                  console.error("Coupon validation error:", error);
-
-                  setCouponApplied(false);
-                  setCouponDiscount(0);
-                  setCouponFinalAmount(null);
-
-                  setCouponMessage(
-                    error?.response?.data?.message ||
-                    "Unable to validate coupon. Please try again."
-                  );
-                } finally {
-                  setCouponLoading(false);
-                }
-              }}
-              style={{
-                minWidth: 100,
-              }}
-            >
-              {couponLoading
-                ? "Checking..."
-                : couponApplied
-                  ? "Applied"
-                  : "Apply"}
-            </Btn>
-          </div>
-
-          {couponMessage && (
-            <p
-              style={{
-                fontSize: "var(--font-xs)",
-                marginTop: 8,
-                color: couponApplied ? "#3B6D11" : "#A32D2D",
-              }}
-            >
-              {couponMessage}
-            </p>
-          )}
-
-          {couponApplied && couponDiscount > 0 && (
-            <p
-              style={{
-                fontSize: "var(--font-xs)",
-                marginTop: 4,
-                color: "#3B6D11",
-                fontWeight: 600,
-              }}
-            >
-              Discount: {payCurrency} {couponDiscount.toFixed(2)}
-            </p>
-          )}
-        </Field>
-      )}
-
-      {canShowPayment && (
-        <Field label="Registration Fee">
-          {payStatus === "success" ? (
-            <Alert type="success">
-              {registering
-                ? "Payment successful — creating your account..."
-                : `Payment successful for ${payCurrency} ${couponApplied && couponFinalAmount !== null ? couponFinalAmount.toFixed(2) : Number(candidatePlan?.price || 0).toFixed(2)}. Your receipt will be sent to your registered email.`}
-            </Alert>
-          ) : (
-            <>
-              {!visitorLoaded ? (
-                <p style={{ fontSize: "var(--font-xs)", color: "var(--color-text-tertiary)" }}>
-                  Detecting your region…
-                </p>
-              ) : isPayPal ? (
-                <>
-                  <p style={{ fontSize: "var(--font-sm)", fontWeight: 600, marginBottom: 8 }}>
-                    Pay {payCurrency}{" "}
-                    {Number(
-                      couponApplied && couponFinalAmount !== null
-                        ? couponFinalAmount
-                        : candidatePlan?.price || 0
-                    ).toFixed(2)}{" "}
-                    with PayPal
-                  </p>
-                  {/* The PayPal SDK renders its own button here — it must be
-                      PayPal's button to open the popup. */}
-                  <div
-                    ref={payPalContainerRef}
-                    style={{
-                      opacity: loading ? 0.5 : 1,
-                      pointerEvents: loading ? "none" : "auto",
-                    }}
-                  />
-                  {!payPalReady && (
-                    <p style={{ fontSize: "var(--font-xs)", color: "var(--color-text-tertiary)" }}>
-                      Loading PayPal…
-                    </p>
-                  )}
-                  {!candidatePlan?.planId && !planLoading && (
-                    <p style={{ fontSize: "var(--font-xs)", color: "#A32D2D" }}>
-                      Membership isn&apos;t available in your region yet. Please contact support.
-                    </p>
-                  )}
-                </>
-              ) : (
-                <Btn
-                  variant="primary"
-                  onClick={handlePay}
-                  disabled={loading || !terms}
-                  style={{
-                    width: "100%",
-                    padding: "11px 0",
-                    fontSize: "var(--font-sm)",
-                  }}
-                >
-                  {loading
-                    ? "Processing..."
-                    : `Pay INR ${couponApplied && couponFinalAmount !== null
-                      ? couponFinalAmount.toFixed(2)
-                      : (candidatePlan?.price || 100).toFixed(2)
-                    } via Razorpay`}
-                </Btn>
-              )}
-              {!terms && (
-                <p
-                  style={{
-                    fontSize: "var(--font-xs)",
-                    marginTop: 8,
-                    color: "var(--color-text-tertiary)",
-                  }}
-                >
-                  Please accept the Terms of Service above to continue to payment.
-                </p>
-              )}
-            </>
-          )}
-          {paymentMessage && (
-            <p
-              style={{
-                fontSize: "var(--font-xs)",
-                marginTop: 8,
-                color: "var(--color-text-tertiary)",
-              }}
-            >
-              {paymentMessage}
-            </p>
-          )}
-        </Field>
-      )}
+      <Btn
+        variant="primary"
+        disabled={registering}
+        style={{
+          width: "100%",
+          padding: "13px 0",
+          fontSize: "var(--font-md)",
+          marginBottom: 20,
+          opacity: canSubmit && !registering ? 1 : 0.75,
+        }}
+        onClick={handleCandidateSubmit}
+      >
+        {registering ? "Creating your account..." : "Create Account & Get Started"}
+      </Btn>
       {/* Social Register */}
       <div style={{ marginBottom: 26 }}>
         {/* Divider */}
@@ -2218,24 +1612,10 @@ function CandidateForm() {
           </div>
         ) : (
           <Alert type="success">
-            ✓ Verified via {socialAuth.provider === "google" ? "Google" : "LinkedIn"} — complete payment below to finish registration.
+            ✓ Verified via {socialAuth.provider === "google" ? "Google" : "LinkedIn"} — click Create Account above to finish registration.
           </Alert>
         )}
       </div>
-
-      {/* Registration completes automatically once payment succeeds (see the
-          Razorpay handler above). This button stays only as a manual fallback
-          in case that auto-submit ever fails. */}
-      {payStatus === "success" && (
-        <Btn
-          variant="primary"
-          disabled={!canSubmit || registering}
-          style={{ width: "100%", padding: "13px 0", fontSize: "var(--font-md)" }}
-          onClick={() => handleCandidateSubmit()}
-        >
-          {registering ? "Creating your account..." : "Create Account & Get Started"}
-        </Btn>
-      )}
     </div>
   );
 }
@@ -3995,6 +3375,16 @@ function EmployerForm() {
       <Field label="Company Logo">
         <div
           onClick={() => logoRef.current?.click()}
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const dropped = e.dataTransfer?.files?.[0];
+            if (dropped) set("companyLogo", dropped);
+          }}
           style={{
             border: "1px dashed var(--color-border-secondary)",
             borderRadius: 8,
@@ -4025,7 +3415,7 @@ function EmployerForm() {
                   color: "var(--color-text-secondary)",
                 }}
               >
-                Click to upload logo
+                Drag &amp; drop logo here, or click to upload
               </p>
               <p
                 style={{
@@ -4659,33 +4049,13 @@ function EmployerForm() {
                       {doc.documentName}
                     </label>
 
-                    <input
-                        type="file"
-                        className="form-control"
-                        accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,.bmp,.tif,.tiff,.heic,.heif,application/pdf,image/*"
-                        style={{ maxWidth: "100%", boxSizing: "border-box" }}
-                        onChange={(e) =>
-                          handleDocumentSelect(
-                          doc.documentTypeId,
-                          e.target.files?.[0]
-                        )
+                    <DocumentDropzone
+                      fileName={selected?.file?.name || ""}
+                      onFileSelect={(file) =>
+                        handleDocumentSelect(doc.documentTypeId, file)
                       }
+                      hint="PDF, JPG, PNG or other image files"
                     />
-
-                    {selected && (
-                        <small
-                          style={{
-                            color: "#3B6D11",
-                            display: "block",
-                            marginTop: 6,
-                            wordBreak: "break-all",
-                            overflowWrap: "anywhere",
-                            maxWidth: "100%",
-                          }}
-                        >
-                          ✓ {selected.file.name}
-                        </small>
-                      )}
                   </div>
                 );
               })}
@@ -4766,33 +4136,13 @@ function EmployerForm() {
                         )}
                       </label>
 
-                      <input
-                        type="file"
-                        className="form-control"
-                        accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,.bmp,.tif,.tiff,.heic,.heif,application/pdf,image/*"
-                        style={{ maxWidth: "100%", boxSizing: "border-box" }}
-                        onChange={(e) =>
-                          handleDocumentSelect(
-                            doc.documentTypeId,
-                            e.target.files?.[0]
-                          )
+                      <DocumentDropzone
+                        fileName={selected?.file?.name || ""}
+                        onFileSelect={(file) =>
+                          handleDocumentSelect(doc.documentTypeId, file)
                         }
+                        hint="PDF, JPG, PNG or other image files"
                       />
-
-                      {selected && (
-                        <small
-                          style={{
-                            color: "#3B6D11",
-                            display: "block",
-                            marginTop: 6,
-                            wordBreak: "break-all",
-                            overflowWrap: "anywhere",
-                            maxWidth: "100%",
-                          }}
-                        >
-                          ✓ {selected.file.name}
-                        </small>
-                      )}
 
                       {isMissingAndAttempted && (
                         <small
@@ -4818,80 +4168,17 @@ function EmployerForm() {
 
               {additionalDocuments.map((doc, index) => (
                 <div key={index} style={{ marginBottom: 18 }}>
-                  <div
-                    style={{
-                      position: "relative",
-                      display: "flex",
-                      alignItems: "center",
-                    }}
-                  >
-                    <input
-                      type="file"
-                      className="form-control"
-                      accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,.bmp,.tif,.tiff,.heic,.heif,application/pdf,image/*"
-                      onChange={(e) =>
-                        handleAdditionalDocument(index, e.target.files?.[0])
-                      }
-                      style={{
-                        flex: 1,
-                        maxWidth: "100%",
-                        boxSizing: "border-box",
-                        paddingRight: additionalDocuments.length > 1 ? 36 : undefined,
-                      }}
-                    />
-
-                    {additionalDocuments.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => removeAdditionalDocument(index)}
-                        aria-label={`Remove document ${index + 1}`}
-                        style={{
-                          position: "absolute",
-                          right: 8,
-                          top: "50%",
-                          transform: "translateY(-50%)",
-                          zIndex: 10,
-
-                          width: 22,
-                          height: 22,
-                          border: "none",
-                          background: "transparent",
-                          color: "#888",
-                          fontSize: 16,
-                          fontWeight: 700,
-                          cursor: "pointer",
-
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-
-                        onMouseLeave={(e) => {
-                          e.currentTarget.style.background = "transparent";
-                          e.currentTarget.style.color = "#888";
-                        }}
-                      >
-                        ×
-                      </button>
-                    )}
-                  </div>
-
-                  {doc.file && (
-                    <div style={{ marginTop: 6, maxWidth: "100%" }}>
-                      <span
-                        style={{
-                          fontSize: 13,
-                          color: "#555",
-                          wordBreak: "break-all",
-                          overflowWrap: "anywhere",
-                          display: "block",
-                          maxWidth: "100%",
-                        }}
-                      >
-                        {doc.file.name}
-                      </span>
-                    </div>
-                  )}
+                  <DocumentDropzone
+                    fileName={doc.file?.name || ""}
+                    onFileSelect={(file) => handleAdditionalDocument(index, file)}
+                    hint="PDF, JPG, PNG or other image files"
+                    onRemove={
+                      additionalDocuments.length > 0
+                        ? () => removeAdditionalDocument(index)
+                        : undefined
+                    }
+                    removeAriaLabel={`Remove document ${index + 1}`}
+                  />
                 </div>
               ))}
 

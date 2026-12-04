@@ -6,11 +6,21 @@ import { useParams, useRouter } from "next/navigation";
 import { useSelector } from "react-redux";
 import candidateProfileService from "@/services/recruiter/Candidateprofileservice.js";
 import { useToast } from "@/components/Toast";
-// import { getProfileCompletion } from "@/services/candidate/profileCompletionService";
+import { getProfileCompletion } from "@/services/candidate/profileCompletionService";
 
 /* Format a DateOnly ("2015-06-01") or ISO date to "Jun 2015" */
 // Recruiter-facing availability. The candidate's "Available now" toggle is stored
 // as "Available" / "Not Available" (+ an optional "available in" period).
+// Current location shown to the recruiter as "City, State". Uses the live
+// location synced from the candidate's device, else the profile city/state.
+const CurrentLocation = ({ overview = {} }) => {
+  const profileLoc = [overview.currentCity, overview.currentState]
+    .filter(Boolean)
+    .join(", ");
+
+  return <>{overview.currentLocationAddress || profileLoc || "Not specified"}</>;
+};
+
 const getAvailabilityInfo = (overview = {}) => {
   const raw = String(overview.availabilityStatus || "").trim();
   if (!raw) return null;
@@ -119,16 +129,17 @@ const EmployerCandidateProfilePage = () => {
       const [profileRes, walletRes, completionRes] = await Promise.all([
         candidateProfileService.getFullProfile(candidateId),
         candidateProfileService.getWallet().catch(() => null),
-        // getProfileCompletion(candidateId).catch((error) => {
-        //   console.error(`[Candidate Profile Detail] Failed to fetch profile completion for candidateId ${candidateId}:`, error.response?.status, error.message);
-        //   return null;
-        // }),
+        getProfileCompletion(candidateId).catch(() => null),
       ]);
 
       setProfile(profileRes);
       setWallet(walletRes);
-      console.log(`[Candidate Profile Detail] Resolved overallPct:`, completionRes?.data?.data?.overallPct);
-      setCompletionPct(completionRes?.data?.data?.overallPct ?? null);
+      const resolvedPct =
+        completionRes?.data?.data?.overallPct ??
+        profileRes?.overview?.profileCompletionPct ??
+        profileRes?.profileCompletionPct ??
+        null;
+      setCompletionPct(resolvedPct);
 
       const unlocked =
         profileRes?.unlockStatus?.isUnlocked ?? profileRes?.overview?.isUnlocked;
@@ -347,8 +358,10 @@ const EmployerCandidateProfilePage = () => {
                 <h5 className="f-18">
                   {overview.fullName}
                   <span className="card-location font-regular ml-20">
-                    {overview.currentCity}
-                    {overview.currentState ? `, ${overview.currentState}` : ""}
+                    {overview.currentLocationAddress ||
+                      [overview.currentCity, overview.currentState]
+                        .filter(Boolean)
+                        .join(", ")}
                   </span>
                 </h5>
 
@@ -605,10 +618,7 @@ const EmployerCandidateProfilePage = () => {
                               <div>
                                 <span className="visibility-label">Current Location</span>
                                 <h6 className="visibility-value">
-                                  {overview.currentCity}
-                                  {overview.currentState
-                                    ? `, ${overview.currentState}`
-                                    : ""}
+                                  <CurrentLocation overview={overview} />
                                 </h6>
                               </div>
                             </div>
@@ -1357,11 +1367,45 @@ const EmployerCandidateProfilePage = () => {
                       <div className="sidebar-text-info">
                         <span className="text-description">Current Location</span>
                         <strong className="small-heading">
-                          {overview.currentCity}
-                          {overview.currentState ? `, ${overview.currentState}` : ""}
+                          <CurrentLocation overview={overview} />
                         </strong>
                       </div>
                     </li>
+                    {completionPct != null && (
+                      <li>
+                        <div className="sidebar-icon-item">
+                          <i className="fi-rr-stats"></i>
+                        </div>
+                        <div className="sidebar-text-info" style={{ width: "100%" }}>
+                          <span className="text-description">Profile Completion</span>
+                          <strong className="small-heading" style={{ display: "block" }}>
+                            {Math.round(Number(completionPct))}% Completed
+                          </strong>
+                          <div
+                            style={{
+                              width: "100%",
+                              height: "6px",
+                              borderRadius: "999px",
+                              background: "#eef2f7",
+                              marginTop: "6px",
+                              overflow: "hidden",
+                            }}
+                          >
+                            <div
+                              style={{
+                                width: `${Math.min(100, Math.max(0, Number(completionPct)))}%`,
+                                height: "100%",
+                                borderRadius: "999px",
+                                background:
+                                  Number(completionPct) >= 80
+                                    ? "#0f7a44"
+                                    : "#ff9900",
+                              }}
+                            />
+                          </div>
+                        </div>
+                      </li>
+                    )}
                     {/* <li>
                       <div className="sidebar-icon-item">
                         <i className="fi-rr-dollar"></i>
