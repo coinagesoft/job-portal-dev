@@ -73,3 +73,24 @@ export const uploadDocument = async (
         }
     );
 };
+
+/**
+ * Replace the file of an already-uploaded verification document.
+ * The document goes back to "Pending" for admin review.
+ */
+export const reuploadDocument = async (documentId, file) => {
+    const employerId = getEmployerId();
+
+    const formData = new FormData();
+    formData.append("File", file);
+
+    return api.put(
+        `/api/recruiter/verification/${employerId}/document/${documentId}/reupload`,
+        formData,
+        {
+            headers: {
+                "Content-Type": "multipart/form-data"
+            }
+        }
+    );
+};

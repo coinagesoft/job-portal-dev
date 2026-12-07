@@ -3,9 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import SubUserViewOnlyGuard from "@/components/SubUserViewOnlyGuard.js";
 import DocumentPreviewModal from "@/components/DocumentPreviewModal.js";
+import { useToast } from "@/components/Toast";
 import {
   getVerification,
   uploadDocument,
+  reuploadDocument,
   getDocumentTypes,
 } from "@/services/recruiter/recruiterVerificationService";
 
@@ -60,6 +62,12 @@ const EmployerVerificationPage = () => {
   const [isDragging, setIsDragging] = useState(false);
   const [uploadMsg, setUploadMsg] = useState(null);
   const fileInputRef = useRef(null);
+
+  // Re-upload (replace the file of an already uploaded document)
+  const showToast = useToast();
+  const reuploadInputRef = useRef(null);
+  const reuploadTargetRef = useRef(null);
+  const [reuploadingId, setReuploadingId] = useState(null);
 
   /* ── Load dashboard ─────────────────────────────────────────────────────── */
   const loadVerification = async () => {
@@ -194,6 +202,85 @@ const EmployerVerificationPage = () => {
     e.target.value = "";
   };
 
+  /* ── Re-upload flow ─────────────────────────────────────────────────────── */
+  const validateFile = (file) => {
+    const maxBytes = 5 * 1024 * 1024;
+    const okExt = [".pdf", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".heic", ".heif"];
+    const lowerName = (file.name || "").toLowerCase();
+    const lowerType = (file.type || "").toLowerCase();
+    const typeOk =
+      okExt.some((ext) => lowerName.endsWith(ext)) ||
+      lowerType === "application/pdf" ||
+      lowerType.startsWith("image/");
+    if (file.size > maxBytes) return "File exceeds 5 MB limit.";
+    if (!typeOk) return "Only PDF or image files (JPG, PNG, WEBP, etc.) are allowed.";
+    return null;
+  };
+
+  const handleReuploadClick = (doc) => {
+    if (!doc?.documentId || uploading || reuploadingId) return;
+
+    if (doc.status === "Approved") {
+      const ok = window.confirm(
+        "This document is already approved. Re-uploading will replace the file and send it for verification again. Continue?"
+      );
+      if (!ok) return;
+    }
+
+    reuploadTargetRef.current = doc;
+    setUploadMsg(null);
+    reuploadInputRef.current?.click();
+  };
+
+  const handleReuploadFileSelected = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    const target = reuploadTargetRef.current;
+    if (!file || !target?.documentId) return;
+
+    const validationError = validateFile(file);
+    if (validationError) {
+      showToast(validationError, "error");
+      return;
+    }
+
+    try {
+      setReuploadingId(target.documentId);
+      await reuploadDocument(target.documentId, file);
+      showToast("Document re-uploaded. It is now pending verification.", "success");
+      await loadVerification();
+    } catch (err) {
+      console.error("reuploadDocument error:", err);
+      const apiMsg = err?.response?.data?.message || err?.response?.data?.Message;
+      showToast(apiMsg || "Re-upload failed. Please try again.", "error");
+    } finally {
+      setReuploadingId(null);
+      reuploadTargetRef.current = null;
+    }
+  };
+
+  const renderReuploadButton = (doc) => {
+    if (!doc?.fileUrl || !doc?.documentId) return null;
+    const busy = reuploadingId === doc.documentId;
+    return (
+      <button
+        className="btn btn-border btn-sm"
+        style={{
+          borderRadius: "10px",
+          fontWeight: 700,
+          cursor: busy ? "wait" : "pointer",
+        }}
+        type="button"
+        disabled={uploading || !!reuploadingId}
+        onClick={() => handleReuploadClick(doc)}
+        title="Replace this document with a new file"
+      >
+        <i className="fi fi-rr-refresh" style={{ marginRight: "5px" }} />
+        {busy ? "Uploading…" : "Re-upload"}
+      </button>
+    );
+  };
+
   // Preview opens inside the portal (popup) instead of a new tab.
   const [previewDoc, setPreviewDoc] = useState(null);
 
@@ -230,6 +317,7 @@ const EmployerVerificationPage = () => {
           ...d,
           category: (existing.category === "RequestedAdditional" || d.category === "RequestedAdditional") ? "RequestedAdditional" : existing.category,
           message: existing.message || d.message || "",
+          documentId: existing.documentId || d.documentId,
           fileUrl: existing.fileUrl || d.fileUrl,
           uploadedAt: existing.uploadedAt || d.uploadedAt,
           status: (existing.status && existing.status !== "Not Uploaded") ? existing.status : d.status,
@@ -642,6 +730,7 @@ const EmployerVerificationPage = () => {
                                       {uploading && uploadType === doc.documentTypeId && uploadRequestId === doc.requestId ? "Uploading…" : "Upload"}
                                     </button>
                                   )}
+                                  {renderReuploadButton(doc)}
                                 </div>
                               </div>
                             );
@@ -801,6 +890,7 @@ const EmployerVerificationPage = () => {
                                       {uploading && uploadType === doc.documentTypeId && uploadRequestId === doc.requestId ? "Uploading…" : "Upload"}
                                     </button>
                                   )}
+                                  {renderReuploadButton(doc)}
                                 </div>
                               </div>
                             );
@@ -949,6 +1039,7 @@ const EmployerVerificationPage = () => {
                                       {uploading && uploadType === doc.documentTypeId && uploadRequestId === doc.requestId ? "Uploading…" : "Upload"}
                                     </button>
                                   )}
+                                  {renderReuploadButton(doc)}
                                 </div>
                               </div>
                             );
@@ -1073,6 +1164,7 @@ const EmployerVerificationPage = () => {
                                       View
                                     </button>
                                   )}
+                                  {renderReuploadButton(doc)}
                                 </div>
                               </div>
                             );
@@ -1183,6 +1275,15 @@ const EmployerVerificationPage = () => {
                     />
                   </div>
                 )}
+
+                {/* Hidden file input used by the per-document Re-upload button */}
+                <input
+                  ref={reuploadInputRef}
+                  type="file"
+                  accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,.bmp,.tif,.tiff,.heic,.heif,application/pdf,image/*"
+                  style={{ display: "none" }}
+                  onChange={handleReuploadFileSelected}
+                />
 
                 {/* Hidden file input */}
                 <input

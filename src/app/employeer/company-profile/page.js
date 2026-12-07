@@ -486,8 +486,12 @@ const RequiredDocumentsSection = ({
   loading,
   error,
   onUpload,
+  onDropFile,
   uploading,
 }) => {
+  // Key of the document card currently being dragged over (drag & drop upload)
+  const [draggingKey, setDraggingKey] = useState(null);
+
   if (loading) {
     return (
       <div style={{ marginTop: "24px", color: "#66789c", fontSize: "14px" }}>
@@ -588,11 +592,41 @@ const RequiredDocumentsSection = ({
             doc.status
           );
           const hasFile = !!doc.fileUrl;
+          const docKey = doc.documentTypeId || doc.documentType;
+          const isUploadingThis = uploading === docKey;
+          const canDrop = !hasFile && !uploading;
+          const isDragOver = draggingKey === docKey;
 
           return (
             <div
-              key={doc.documentTypeId || doc.documentType}
+              key={docKey}
               className={styles.docCard}
+              onDragEnter={(e) => {
+                if (!canDrop) return;
+                e.preventDefault();
+                e.stopPropagation();
+                setDraggingKey(docKey);
+              }}
+              onDragOver={(e) => {
+                if (!canDrop) return;
+                e.preventDefault();
+                e.stopPropagation();
+                if (draggingKey !== docKey) setDraggingKey(docKey);
+              }}
+              onDragLeave={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (e.currentTarget.contains(e.relatedTarget)) return;
+                setDraggingKey(null);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setDraggingKey(null);
+                if (!canDrop) return;
+                const dropped = e.dataTransfer?.files?.[0];
+                if (dropped) onDropFile?.(docKey, dropped);
+              }}
               style={{
                 display: "flex",
                 alignItems: "center",
@@ -600,6 +634,15 @@ const RequiredDocumentsSection = ({
                 flexWrap: "wrap",
                 gap: "14px",
                 padding: "18px 22px",
+                ...(isDragOver
+                  ? {
+                      border: "1.5px dashed #ff9900",
+                      background: "#fff7ea",
+                    }
+                  : !hasFile
+                    ? { border: "1.5px dashed rgba(255, 163, 0, 0.45)" }
+                    : {}),
+                transition: "all 0.2s ease",
               }}
             >
               <div>
@@ -630,8 +673,21 @@ const RequiredDocumentsSection = ({
                 <div style={{ fontSize: "13px", color: "#66789c" }}>
                   {doc.uploadedAt
                     ? `Updated: ${formatDate(doc.uploadedAt)}`
-                    : "Not uploaded yet"}
+                    : isDragOver
+                      ? "Drop file here to upload"
+                      : "Not uploaded yet"}
                 </div>
+                {!hasFile && !isDragOver && (
+                  <div
+                    style={{
+                      fontSize: "11px",
+                      color: "#66789c",
+                      marginTop: "2px",
+                    }}
+                  >
+                    Drag & drop a file here, or click Upload (PDF, JPG, PNG — max 5 MB)
+                  </div>
+                )}
               </div>
 
               <div
@@ -901,37 +957,36 @@ export default function EmployerCompanyProfilePage() {
     fileInputRef.current?.click();
   };
 
-  const handleFileSelected = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  // Shared by the Upload button (file picker) and drag & drop.
+  const processFile = async (file, docType) => {
+    if (!file || !docType) return;
 
     // Basic client-side guard (max 5 MB, pdf/jpg/png)
     const maxBytes = 5 * 1024 * 1024;
     const okTypes = ["application/pdf", "image/jpeg", "image/png"];
     if (file.size > maxBytes) {
       showToast("File exceeds 5 MB limit.", "error");
-      e.target.value = "";
       return;
     }
     if (!okTypes.includes(file.type)) {
       showToast("Only PDF, JPG, or PNG allowed.", "error");
-      e.target.value = "";
       return;
     }
 
     try {
-     setUploadingDoc(uploadType);
-      await uploadDocument(uploadType, "", file);
+      setVerificationError(null);
+      setUploadingDoc(docType);
+      await uploadDocument(docType, "", file);
       showToast("Document uploaded successfully.", "success");
 
       // Update documents locally immediately to improve responsiveness
       setDocuments((prev) => {
         const index = prev.findIndex(
-          (doc) => doc.documentTypeId === uploadType || doc.documentType === uploadType
+          (doc) => doc.documentTypeId === docType || doc.documentType === docType
         );
         const updatedDoc = {
-          documentTypeId: uploadType,
-          documentType: uploadType,
+          documentTypeId: docType,
+          documentType: docType,
           status: "Uploaded",
           uploadedAt: new Date().toISOString(),
           fileUrl: null,
@@ -951,8 +1006,20 @@ export default function EmployerCompanyProfilePage() {
       showToast("Upload failed. Please try again.", "error");
     } finally {
       setUploadingDoc(null);
-      e.target.value = "";
     }
+  };
+
+  const handleFileSelected = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    await processFile(file, uploadType);
+  };
+
+  // Drag & drop onto a specific required-document card
+  const handleDropFile = (docType, file) => {
+    setUploadType(docType);
+    processFile(file, docType);
   };
 
   const loadCompanyProfile = async () => {
@@ -1982,6 +2049,7 @@ export default function EmployerCompanyProfilePage() {
                       loading={verificationLoading}
                       error={verificationError}
                       onUpload={handleDirectUpload}
+                      onDropFile={handleDropFile}
                       uploading={uploadingDoc}
                     />
                   </div>
