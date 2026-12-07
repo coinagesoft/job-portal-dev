@@ -50,6 +50,7 @@ import {
 } from "@/services/recruiter/recruiterRegistrationService";
 import { sendOtp as sendLoginOtp } from "@/services/recruiter/authService";
 import { getHomepageData } from "@/services/candidate/homepageService";
+import CandidateRegistrationPaymentModal from "@/components/CandidateRegistrationPaymentModal";
 // ─────────────────────────────────────────────
 // Shared helpers
 // ─────────────────────────────────────────────
@@ -1085,6 +1086,10 @@ function CandidateForm() {
 
   const [terms, setTerms] = useState(false);
   const [registering, setRegistering] = useState(false);
+  // Optional payment during registration. null = free registration (the fee is then
+  // collected when the candidate first applies for a job).
+  const [showPayModal, setShowPayModal] = useState(false);
+  const [paidProof, setPaidProof] = useState(null);
   const isSocialVerified = !!socialAuth;
   const set = (k, v) => setForm((p) => ({ ...p, [k]: v }));
 
@@ -1226,12 +1231,13 @@ function CandidateForm() {
     (mobileOtp.verified || emailOtp.verified || !!socialAuth) &&
     terms;
 
-  const handleCandidateSubmit = async () => {
+  // Same checks for both buttons (free + pay now).
+  const validateCandidateForm = () => {
     setAttemptSubmit(true);
 
     if (!form.name.trim()) {
       showToast("Please enter your full name.", "error");
-      return;
+      return false;
     }
 
     if (!socialAuth) {
@@ -1240,22 +1246,29 @@ function CandidateForm() {
 
       if (!hasVerifiedMobile && !hasVerifiedEmail) {
         showToast("Please verify your mobile number or email address to continue.", "error");
-        return;
+        return false;
       }
 
       // If they typed an email but never verified it, don't silently drop it —
       // ask them to finish verifying or clear the field.
       if (form.email.trim() && !emailOtp.verified) {
         showToast("Please verify your email address, or remove it to continue with mobile only.", "error");
-        return;
+        return false;
       }
     }
 
     if (!terms) {
       showToast("Please accept the Terms of Service to continue.", "error");
-      return;
+      return false;
     }
+    return true;
+  };
 
+  // proof === undefined -> use a payment already collected (retry after a failed register)
+  // proof === null      -> free registration
+  // proof === {...}     -> payment proof from the pay-now popup
+  const handleCandidateSubmit = async (proof = paidProof) => {
+    if (!validateCandidateForm()) return;
     try {
       setRegistering(true);
 
@@ -1269,6 +1282,7 @@ function CandidateForm() {
           mobileNumber: form.mobile ? form.mobile.replace(/\D/g, "") : null,
           countryCode: form.mobile ? form.countryCode : null,
           termsAccepted: terms,
+          payment: proof || undefined,
         });
 
         if (response.data.success) {
@@ -1291,6 +1305,7 @@ function CandidateForm() {
         email: form.email,
         otpToken,
         termsAccepted: terms,
+        payment: proof || undefined,
       });
 
       showToast(response.data.message, "success");
@@ -1470,13 +1485,76 @@ function CandidateForm() {
           width: "100%",
           padding: "13px 0",
           fontSize: "var(--font-md)",
-          marginBottom: 20,
+          marginBottom: paidProof ? 12 : 10,
           opacity: canSubmit && !registering ? 1 : 0.75,
         }}
-        onClick={handleCandidateSubmit}
+        onClick={() => handleCandidateSubmit()}
       >
-        {registering ? "Creating your account..." : "Create Account & Get Started"}
+        {registering
+          ? "Creating your account..."
+          : paidProof
+          ? "Payment received · Complete Registration"
+          : "Create Account & Get Started"}
       </Btn>
+      {/* Optional: pay the one-time registration fee now. Skipping is fine: the fee is
+          then collected when the candidate first applies for a job. */}
+      {!paidProof && (
+        <>
+          <Btn
+            variant="outline"
+            disabled={registering}
+            style={{
+              width: "100%",
+              padding: "12px 0",
+              fontSize: "var(--font-md)",
+              marginBottom: 8,
+            }}
+            onClick={() => {
+              if (validateCandidateForm()) setShowPayModal(true);
+            }}
+          >
+            Register &amp; Pay Now (optional)
+          </Btn>
+          <p
+            style={{
+              fontSize: "var(--font-xs)",
+              color: "var(--color-text-tertiary)",
+              textAlign: "center",
+              margin: "0 0 20px",
+            }}
+          >
+            Registration is free. If you skip payment, you will be asked to pay
+            the one-time fee when you first apply for a job.
+          </p>
+        </>
+      )}
+      {paidProof && (
+        <Alert type="success">
+          Payment received. Click &quot;Complete Registration&quot; to finish
+          creating your account. You won&apos;t be charged again.
+        </Alert>
+      )}
+      <CandidateRegistrationPaymentModal
+        show={showPayModal}
+        onClose={() => setShowPayModal(false)}
+        onSkip={() => {
+          setShowPayModal(false);
+          handleCandidateSubmit(null);
+        }}
+        onPaid={async (proof) => {
+          setPaidProof(proof);
+          setShowPayModal(false);
+          await handleCandidateSubmit(proof);
+        }}
+        credential={
+          socialAuth
+            ? { socialAccessToken: socialAuth.accessToken }
+            : { otpToken }
+        }
+        candidateName={form.name}
+        candidateEmail={form.email}
+        candidatePhone={form.mobile ? form.mobile.replace(/\D/g, "") : ""}
+      />
       {/* Social Register */}
       <div style={{ marginBottom: 26 }}>
         {/* Divider */}
