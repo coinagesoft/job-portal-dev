@@ -5,6 +5,7 @@ import {
   uploadDocument,
   getUploadedDocuments,
   deleteDocument,
+  viewDocument,
 } from "@/services/candidate/documentService";
 import {
   uploadResume,
@@ -116,6 +117,9 @@ export default function MyDocuments() {
   const [previewUrl, setPreviewUrl] = useState(null);
   const [previewError, setPreviewError] = useState(null);
 
+  // In-page viewer for ID & certificate documents (no new tab, no raw URL).
+  const [docView, setDocView] = useState(null); // { title, loading, url, isPdf, error }
+
   const cvInput = useRef(null);
   const docInput = useRef(null);
 
@@ -153,6 +157,21 @@ export default function MyDocuments() {
     } finally {
       setPreviewLoading(false);
     }
+  };
+
+  const onViewDoc = async (doc) => {
+    setDocView({ title: doc.documentType, loading: true, url: null, isPdf: false, error: null });
+    const result = await viewDocument(doc.documentId);
+    if (result?.success) {
+      setDocView({ title: doc.documentType, loading: false, url: result.url, isPdf: result.isPdf, error: null });
+    } else {
+      setDocView({ title: doc.documentType, loading: false, url: null, isPdf: false, error: result?.message || "Unable to open document." });
+    }
+  };
+
+  const onCloseDocView = () => {
+    if (docView?.url) window.URL.revokeObjectURL(docView.url);
+    setDocView(null);
   };
 
   const onClosePreview = () => {
@@ -228,9 +247,13 @@ export default function MyDocuments() {
     try {
       const { data } = await uploadDocument(file);
       if (data?.success) {
+        // Passport: a lone front/back page is stored but still needs its other page.
+        const passportIncomplete = data.passportComplete === false;
         setMessage({
-          type: "success",
-          text: `${data.documentType || "Document"} uploaded and verified.`,
+          type: passportIncomplete ? "warning" : "success",
+          text:
+            data.message ||
+            `${data.documentType || "Document"} uploaded and verified.`,
         });
         await loadAll();
         if (typeof window !== "undefined") {
@@ -265,6 +288,17 @@ export default function MyDocuments() {
 
   // The resume already has its own dedicated "CV / Resume" card above —
   // don't show it a second time in the ID & Certificates list.
+  // Passport can be stored as one image ("Passport") or as two pages. The front
+  // is required; the back page is optional.
+  const hasPassportFront = docs.some((d) => d.documentType === "Passport (Front)");
+  const hasPassportBack = docs.some((d) => d.documentType === "Passport (Back)");
+  const passportMissing = (doc) =>
+    doc.documentType === "Passport (Front)" && !hasPassportBack
+      ? "Back page is optional — you can add it any time."
+      : doc.documentType === "Passport (Back)" && !hasPassportFront
+        ? "Front page required — upload the front page of your passport to complete verification."
+        : null;
+
   const otherDocs = docs.filter(
     (doc) => (doc.documentType || "").toLowerCase() !== "resume"
   );
@@ -335,8 +369,18 @@ export default function MyDocuments() {
           style={{
             ...card,
             padding: "10px 14px",
-            background: message.type === "success" ? "rgba(34,160,80,0.08)" : "rgba(163,45,45,0.08)",
-            color: message.type === "success" ? "#1f7a45" : "#a32d2d",
+            background:
+              message.type === "success"
+                ? "rgba(34,160,80,0.08)"
+                : message.type === "warning"
+                  ? "rgba(245,158,11,0.12)"
+                  : "rgba(163,45,45,0.08)",
+            color:
+              message.type === "success"
+                ? "#1f7a45"
+                : message.type === "warning"
+                  ? "#92600a"
+                  : "#a32d2d",
             fontSize: 14,
           }}
         >
@@ -553,6 +597,80 @@ export default function MyDocuments() {
         </div>
       )}
 
+      {docView && (
+        <div
+          onClick={onCloseDocView}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(18,35,89,0.55)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 1000,
+            padding: 24,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            onContextMenu={(e) => e.preventDefault()}
+            style={{
+              background: "#fff",
+              borderRadius: 14,
+              width: "min(820px, 100%)",
+              maxHeight: "90vh",
+              display: "flex",
+              flexDirection: "column",
+              overflow: "hidden",
+              boxShadow: "0 20px 60px rgba(18,35,89,0.3)",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                padding: "14px 18px",
+                borderBottom: "1px solid rgba(18,35,89,0.08)",
+              }}
+            >
+              <span style={{ fontSize: 14, fontWeight: 700, color: NAVY }}>
+                <i className="fi-rr-eye" style={{ marginRight: 8 }}></i>
+                {docView.title}
+              </span>
+              <button
+                type="button"
+                onClick={onCloseDocView}
+                aria-label="Close"
+                style={{ border: "none", background: "transparent", fontSize: 18, color: NAVY, cursor: "pointer" }}
+              >
+                <i className="fi-rr-cross"></i>
+              </button>
+            </div>
+            <div style={{ overflow: "auto", background: "#f5f6fa", textAlign: "center" }}>
+              {docView.loading ? (
+                <div style={{ padding: 40, fontSize: 13, color: "#6b7280" }}>Loading…</div>
+              ) : docView.error ? (
+                <div style={{ padding: 24, fontSize: 13, color: "#b91c1c" }}>{docView.error}</div>
+              ) : docView.isPdf ? (
+                <embed
+                  src={`${docView.url}#toolbar=0&navpanes=0`}
+                  type="application/pdf"
+                  style={{ width: "100%", height: "78vh", border: "none", display: "block" }}
+                />
+              ) : (
+                <img
+                  src={docView.url}
+                  alt={docView.title}
+                  draggable={false}
+                  style={{ maxWidth: "100%", maxHeight: "78vh", display: "inline-block" }}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Other documents (Aadhaar, Passport, PAN, certificates…) */}
       <div style={card}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, flexWrap: "wrap", gap: 10 }}>
@@ -609,13 +727,26 @@ export default function MyDocuments() {
                       <i className="fi-rr-check"></i> {doc.verificationStatus}
                     </span>
                   </div>
+                  {passportMissing(doc) && (
+                    <div
+                      style={{
+                        marginTop: 6,
+                        fontSize: 12,
+                        color: doc.documentType === "Passport (Front)" ? "#6b7280" : "#92600a",
+                      }}
+                    >
+                      {passportMissing(doc)}
+                    </div>
+                  )}
                 </div>
                 <div style={{ display: "flex", gap: 8 }}>
-                  {doc.fileUrl && (
-                    <a className="btn btn-border btn-sm" href={doc.fileUrl} target="_blank" rel="noopener noreferrer">
-                      View
-                    </a>
-                  )}
+                  <button
+                    type="button"
+                    className="btn btn-border btn-sm"
+                    onClick={() => onViewDoc(doc)}
+                  >
+                    View
+                  </button>
                   <button
                     type="button"
                     className="btn btn-border btn-sm"

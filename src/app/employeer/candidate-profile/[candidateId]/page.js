@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useSelector } from "react-redux";
 import candidateProfileService from "@/services/recruiter/Candidateprofileservice.js";
 import { useToast } from "@/components/Toast";
+import DocumentPreviewModal from "@/components/DocumentPreviewModal";
 import { getProfileCompletion } from "@/services/candidate/profileCompletionService";
 
 /* Format a DateOnly ("2015-06-01") or ISO date to "Jun 2015" */
@@ -117,6 +118,8 @@ const EmployerCandidateProfilePage = () => {
   const [unlocking, setUnlocking] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [actionMessage, setActionMessage] = useState(null);
+  // In-page certificate viewer: { path, title } — no new tab, no storage URL.
+  const [certView, setCertView] = useState(null);
   const [completionPct, setCompletionPct] = useState(null);
 
   // ---------------------------------------------
@@ -322,6 +325,13 @@ const EmployerCandidateProfilePage = () => {
 
   return (
     <main className="main">
+      {certView && (
+        <DocumentPreviewModal
+          fileUrl={certView.path}
+          title={certView.title}
+          onClose={() => setCertView(null)}
+        />
+      )}
       <section className="section-box-2">
         <div className="container">
           <div className="banner-hero banner-image-single" style={{ height: "120px", marginTop: "0px" }}>
@@ -1084,16 +1094,27 @@ const EmployerCandidateProfilePage = () => {
                                     AI Verified
                                   </span>
                                 )}
-                                {edu.certificateUrl && (
-                                  <a
-                                    href={edu.certificateUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
+                                {edu.hasCertificate && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setCertView({
+                                        path: `/api/recruiter/candidates/${candidateId}/education/${edu.educationId}/certificate/view`,
+                                        title: `${edu.educationLevel || "Education"} certificate`,
+                                      })
+                                    }
                                     className="font-sm"
-                                    style={{ color: "#ff9900", fontWeight: 700 }}
+                                    style={{
+                                      color: "#ff9900",
+                                      fontWeight: 700,
+                                      background: "none",
+                                      border: "none",
+                                      padding: 0,
+                                      cursor: "pointer",
+                                    }}
                                   >
                                     View Certificate
-                                  </a>
+                                  </button>
                                 )}
                               </div>
                             </div>
