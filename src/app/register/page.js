@@ -17,9 +17,17 @@ import {
   registerCandidate,
   sendOtp,
   verifyOtp,
+  validateCandidateCoupon,
   googleLogin,
   linkedInLogin,
 } from "@/services/candidate/candidateAuthService";
+import {
+  getRegistrationPaymentStatus,
+  createRegistrationRazorpayOrder,
+  createRegistrationPayPalOrder,
+  captureRegistrationPayPal,
+} from "@/services/candidate/registrationPaymentService";
+import { getVisitorPaymentRegion } from "@/services/candidate/visitorCountryService";
 import {
   registerWithGoogle,
   registerWithLinkedIn,
@@ -50,7 +58,6 @@ import {
 } from "@/services/recruiter/recruiterRegistrationService";
 import { sendOtp as sendLoginOtp } from "@/services/recruiter/authService";
 import { getHomepageData } from "@/services/candidate/homepageService";
-import CandidateRegistrationPaymentModal from "@/components/CandidateRegistrationPaymentModal";
 // ─────────────────────────────────────────────
 // Shared helpers
 // ─────────────────────────────────────────────
@@ -1088,10 +1095,100 @@ function CandidateForm() {
   const [registering, setRegistering] = useState(false);
   // Optional payment during registration. null = free registration (the fee is then
   // collected when the candidate first applies for a job).
-  const [showPayModal, setShowPayModal] = useState(false);
   const [paidProof, setPaidProof] = useState(null);
+  const [paymentStatusLoading, setPaymentStatusLoading] = useState(true);
+  const [paymentStatus, setPaymentStatus] = useState(null);
+  const [visitorRegion, setVisitorRegion] = useState("");
+  const [paying, setPaying] = useState(false);
+  const [paymentMessage, setPaymentMessage] = useState("");
+
+  // Coupon state (optional)
+  const [couponCode, setCouponCode] = useState("");
+  const [couponApplied, setCouponApplied] = useState(false);
+  const [couponLoading, setCouponLoading] = useState(false);
+  const [couponMessage, setCouponMessage] = useState("");
+  const [couponDiscount, setCouponDiscount] = useState(0);
+  const [couponFinalAmount, setCouponFinalAmount] = useState(null);
+
+  // PayPal SDK state (for visitors outside India)
+  const [payPalReady, setPayPalReady] = useState(false);
+  const payPalContainerRef = useRef(null);
+  const payPalCtxRef = useRef({});
+
   const isSocialVerified = !!socialAuth;
+  const isCandidateVerified = mobileOtp.verified || emailOtp.verified || !!socialAuth;
+  const isPayPal = paymentStatus?.paymentGateway === "PayPal";
+  const payCurrency = paymentStatus?.currency || (isPayPal ? "USD" : "INR");
+  const baseFeeAmount = Number(paymentStatus?.amount || 0);
+  const finalFeeAmount =
+    couponApplied && couponFinalAmount !== null
+      ? Number(couponFinalAmount)
+      : baseFeeAmount;
+  const activeCoupon = couponApplied ? couponCode.trim().toUpperCase() : "";
+  const planAvailable = paymentStatus?.success !== false && !!paymentStatus?.planId;
   const set = (k, v) => setForm((p) => ({ ...p, [k]: v }));
+
+  // Load gateway/plan/price from backend (decided from visitor's IP)
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        setPaymentStatusLoading(true);
+        const res = await getRegistrationPaymentStatus();
+        const raw = res?.data;
+        const d = raw && typeof raw === "object" && raw.data && typeof raw.data === "object" ? raw.data : raw;
+        if (cancelled) return;
+        setPaymentStatus(d);
+
+        if (d?.paymentGateway === "PayPal" && !d?.region) {
+          try {
+            const regionData = await getVisitorPaymentRegion();
+            if (!cancelled && regionData?.region) {
+              setVisitorRegion(regionData.region);
+            }
+          } catch {
+            // Optional fallback for coupon region
+          }
+        }
+      } catch (err) {
+        console.error("Failed to fetch candidate registration payment status:", err);
+      } finally {
+        if (!cancelled) setPaymentStatusLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Load PayPal SDK only for visitors outside India
+  useEffect(() => {
+    if (!isPayPal) return;
+    const clientId = process.env.NEXT_PUBLIC_PAYPAL_CLIENT_ID;
+    if (!clientId) {
+      setPaymentMessage("PayPal is not configured (missing NEXT_PUBLIC_PAYPAL_CLIENT_ID).");
+      return;
+    }
+    if (typeof window !== "undefined" && window.paypal) {
+      setPayPalReady(true);
+      return;
+    }
+    const existing = document.getElementById("candidate-register-paypal-sdk");
+    if (existing) {
+      existing.addEventListener("load", () => setPayPalReady(true));
+      return;
+    }
+    const script = document.createElement("script");
+    script.id = "candidate-register-paypal-sdk";
+    script.src = `https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(
+      clientId
+    )}&currency=${encodeURIComponent(payCurrency)}&intent=capture&components=buttons`;
+    script.async = true;
+    script.onload = () => setPayPalReady(true);
+    script.onerror = () =>
+      setPaymentMessage("Could not load PayPal. Please refresh or skip payment to register for free.");
+    document.body.appendChild(script);
+  }, [isPayPal, payCurrency]);
 
   useEffect(() => {
     const pending = sessionStorage.getItem("linkedinVerifiedState");
@@ -1325,6 +1422,282 @@ function CandidateForm() {
   };
 
 
+  const handleApplyCandidateCoupon = async () => {
+    const code = couponCode.trim().toUpperCase();
+    if (!code) {
+      setCouponMessage("Please enter a coupon code.");
+      return;
+    }
+    if (!paymentStatus?.planId) {
+      setCouponMessage("Membership plan is not available.");
+      return;
+    }
+
+    try {
+      setCouponLoading(true);
+      setCouponMessage("");
+      const region =
+        paymentStatus?.region || (isPayPal ? visitorRegion : "in") || "in";
+
+      const response = await validateCandidateCoupon({
+        code,
+        planType: "Candidate",
+        planId: paymentStatus.planId,
+        region,
+      });
+
+      const raw = response?.data ?? response;
+      const result =
+        raw && typeof raw === "object" && raw.data && typeof raw.data === "object"
+          ? raw.data
+          : raw;
+
+      if (!result?.isValid) {
+        setCouponApplied(false);
+        setCouponDiscount(0);
+        setCouponFinalAmount(null);
+        setCouponMessage(result?.message || "Invalid or expired coupon.");
+        return;
+      }
+
+      setCouponCode(code);
+      setCouponApplied(true);
+      setCouponDiscount(Number(result.discountAmount || 0));
+      setCouponFinalAmount(Number(result.finalAmount ?? baseFeeAmount));
+      setCouponMessage(result.message || "Coupon applied successfully.");
+    } catch (err) {
+      setCouponApplied(false);
+      setCouponDiscount(0);
+      setCouponFinalAmount(null);
+      setCouponMessage(
+        err?.response?.data?.message ||
+          "Unable to validate coupon. Please try again."
+      );
+    } finally {
+      setCouponLoading(false);
+    }
+  };
+
+  const clearCandidateCoupon = () => {
+    setCouponCode("");
+    setCouponApplied(false);
+    setCouponMessage("");
+    setCouponDiscount(0);
+    setCouponFinalAmount(null);
+  };
+
+  const handleCandidateRazorpayPay = async () => {
+    if (!isCandidateVerified) {
+      showToast("Please verify your mobile number, email, or social account first.", "warning");
+      return;
+    }
+    if (typeof window === "undefined" || !window.Razorpay) {
+      setPaymentMessage("Razorpay SDK is still loading. Please try again.");
+      return;
+    }
+
+    try {
+      setPaying(true);
+      setPaymentMessage("");
+
+      const credential = socialAuth
+        ? { socialAccessToken: socialAuth.accessToken }
+        : { otpToken };
+
+      const orderRes = await createRegistrationRazorpayOrder({
+        ...credential,
+        couponCode: activeCoupon || null,
+      });
+      const raw = orderRes?.data;
+      const order =
+        raw && typeof raw === "object" && raw.data && typeof raw.data === "object"
+          ? raw.data
+          : raw;
+
+      if (!order?.success) {
+        setPaying(false);
+        setPaymentMessage(order?.message || "Unable to create payment order.");
+        return;
+      }
+
+      const activeKey =
+        order.razorpayKeyId || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "";
+      if (!activeKey) {
+        setPaying(false);
+        setPaymentMessage("Razorpay key is missing.");
+        return;
+      }
+
+      const options = {
+        key: activeKey,
+        amount: order.finalAmountPaise,
+        currency: order.currency || payCurrency,
+        order_id: order.orderId,
+        name: "Job Box",
+        description: paymentStatus?.planName || "Candidate Registration Fee",
+        handler: async (response) => {
+          const proof = {
+            planId: order.planId || paymentStatus?.planId,
+            couponCode: activeCoupon || null,
+            razorpayOrderId: response.razorpay_order_id,
+            razorpayPaymentId: response.razorpay_payment_id,
+            razorpaySignature: response.razorpay_signature,
+          };
+          setPaidProof(proof);
+          setPaying(false);
+          setPaymentMessage("");
+          showToast("Payment successful!", "success");
+          if (form.name.trim() && terms) {
+            await handleCandidateSubmit(proof);
+          }
+        },
+        prefill: {
+          name: form.name || undefined,
+          email: form.email || undefined,
+          contact: form.mobile ? form.mobile.replace(/\D/g, "") : undefined,
+        },
+        theme: { color: "#ff9900" },
+        modal: {
+          ondismiss: () => {
+            setPaying(false);
+            setPaymentMessage("Payment window closed before completion. You can still register for free.");
+          },
+        },
+      };
+
+      const rzp = new window.Razorpay(options);
+      rzp.on("payment.failed", (resp) => {
+        setPaying(false);
+        const msg = resp?.error?.description || "Payment failed. Please try again.";
+        setPaymentMessage(msg);
+        showToast(msg, "error");
+      });
+      rzp.open();
+    } catch (err) {
+      setPaying(false);
+      setPaymentMessage(
+        err?.response?.data?.message || "Payment initialization failed."
+      );
+    }
+  };
+
+  payPalCtxRef.current = {
+    activeCoupon,
+    planId: paymentStatus?.planId,
+    credential: socialAuth
+      ? { socialAccessToken: socialAuth.accessToken }
+      : { otpToken },
+    canAutoSubmit: Boolean(form.name.trim() && terms),
+  };
+
+  useEffect(() => {
+    if (
+      !isPayPal ||
+      !payPalReady ||
+      !planAvailable ||
+      !isCandidateVerified ||
+      !!paidProof ||
+      !payPalContainerRef.current ||
+      typeof window === "undefined" ||
+      !window.paypal?.Buttons
+    ) {
+      return;
+    }
+
+    const container = payPalContainerRef.current;
+    container.innerHTML = "";
+
+    const buttons = window.paypal.Buttons({
+      style: { layout: "vertical", shape: "rect", label: "pay" },
+      createOrder: async () => {
+        setPaying(true);
+        setPaymentMessage("");
+        const ctx = payPalCtxRef.current;
+        const res = await createRegistrationPayPalOrder({
+          ...ctx.credential,
+          couponCode: ctx.activeCoupon || null,
+        });
+        const raw = res?.data;
+        const order =
+          raw && typeof raw === "object" && raw.data && typeof raw.data === "object"
+            ? raw.data
+            : raw;
+        if (!order?.success || !order?.payPalOrderId) {
+          setPaying(false);
+          throw new Error(order?.message || "Unable to create PayPal order.");
+        }
+        return order.payPalOrderId;
+      },
+      onApprove: async (approval) => {
+        try {
+          setPaying(true);
+          setPaymentMessage("");
+          const ctx = payPalCtxRef.current;
+          const captureRes = await captureRegistrationPayPal({
+            ...ctx.credential,
+            payPalOrderId: approval.orderID,
+          });
+          const raw = captureRes?.data;
+          const captured =
+            raw && typeof raw === "object" && raw.data && typeof raw.data === "object"
+              ? raw.data
+              : raw;
+          if (!captured?.success) {
+            throw new Error(
+              captured?.message || "PayPal payment could not be confirmed."
+            );
+          }
+
+          const proof = {
+            planId: captured.planId || ctx.planId,
+            couponCode: ctx.activeCoupon || null,
+            payPalOrderId: approval.orderID,
+          };
+          setPaidProof(proof);
+          showToast("Payment successful!", "success");
+          if (ctx.canAutoSubmit) {
+            await handleCandidateSubmit(proof);
+          }
+        } catch (err) {
+          const msg =
+            err?.response?.data?.message ||
+            err?.message ||
+            "PayPal payment could not be confirmed.";
+          setPaymentMessage(msg);
+          showToast(msg, "error");
+        } finally {
+          setPaying(false);
+        }
+      },
+      onCancel: () => {
+        setPaying(false);
+        setPaymentMessage("Payment window closed before completion.");
+      },
+      onError: (err) => {
+        setPaying(false);
+        const msg =
+          err?.response?.data?.message ||
+          err?.message ||
+          "PayPal payment failed. Please try again.";
+        setPaymentMessage(msg);
+        showToast(msg, "error");
+      },
+    });
+
+    buttons.render(container).catch((e) => {
+      console.error("PayPal buttons render failed", e);
+    });
+
+    return () => {
+      try {
+        buttons.close();
+      } catch {
+        /* already closed */
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPayPal, payPalReady, planAvailable, isCandidateVerified, paidProof, activeCoupon]);
+
   const handleGoogleRegister = () => {
     if (typeof window === "undefined" || !window.google) {
       showToast("Google sign-in is still loading, try again", "error");
@@ -1457,6 +1830,196 @@ function CandidateForm() {
         )}
       </Field>
 
+      {/* Coupon Code (Optional) */}
+      {planAvailable && !paidProof && (
+        <Field
+          label="Coupon Code"
+          hint="Optional — apply a discount code before paying"
+        >
+          <div style={{ display: "flex", gap: 8 }}>
+            <Input
+              placeholder="Enter coupon code"
+              value={couponCode}
+              disabled={couponApplied || couponLoading || paying}
+              onChange={(e) => {
+                setCouponCode(e.target.value.toUpperCase());
+                setCouponApplied(false);
+                setCouponMessage("");
+                setCouponDiscount(0);
+                setCouponFinalAmount(null);
+              }}
+              style={{
+                flex: 1,
+                textTransform: "uppercase",
+              }}
+            />
+
+            {couponApplied ? (
+              <Btn
+                variant="outline"
+                disabled={paying}
+                onClick={clearCandidateCoupon}
+                style={{ minWidth: 100 }}
+              >
+                Remove
+              </Btn>
+            ) : (
+              <Btn
+                variant="primary"
+                disabled={!couponCode.trim() || couponLoading || paying}
+                onClick={handleApplyCandidateCoupon}
+                style={{ minWidth: 100 }}
+              >
+                {couponLoading ? "Checking..." : "Apply"}
+              </Btn>
+            )}
+          </div>
+
+          {couponMessage && (
+            <p
+              style={{
+                fontSize: "var(--font-xs)",
+                marginTop: 8,
+                color: couponApplied ? "#3B6D11" : "#A32D2D",
+              }}
+            >
+              {couponMessage}
+            </p>
+          )}
+
+          {couponApplied && couponDiscount > 0 && (
+            <p
+              style={{
+                fontSize: "var(--font-xs)",
+                marginTop: 4,
+                color: "#3B6D11",
+                fontWeight: 600,
+              }}
+            >
+              Discount: {payCurrency} {couponDiscount.toFixed(2)}
+            </p>
+          )}
+        </Field>
+      )}
+
+      {/* Registration Fee (Optional) */}
+      <Field
+        label="Registration Fee"
+        hint="Optional — pay now or skip and pay when you first apply for a job"
+      >
+        {paidProof ? (
+          <Alert type="success">
+            ✓ Payment received for {payCurrency} {finalFeeAmount.toFixed(2)}.{" "}
+            {registering
+              ? "Creating your account..."
+              : "Click Create Account below to finish registration."}
+          </Alert>
+        ) : paymentStatusLoading ? (
+          <p
+            style={{
+              fontSize: "var(--font-xs)",
+              color: "var(--color-text-tertiary)",
+            }}
+          >
+            Detecting payment options…
+          </p>
+        ) : !planAvailable ? (
+          <p
+            style={{
+              fontSize: "var(--font-xs)",
+              color: "var(--color-text-tertiary)",
+            }}
+          >
+            Registration is free — you can create your account without payment.
+          </p>
+        ) : isPayPal ? (
+          <>
+            <p
+              style={{
+                fontSize: "var(--font-sm)",
+                fontWeight: 600,
+                marginBottom: 8,
+              }}
+            >
+              Pay {payCurrency} {finalFeeAmount.toFixed(2)} with PayPal (Optional)
+            </p>
+            {isCandidateVerified ? (
+              <>
+                <div
+                  ref={payPalContainerRef}
+                  style={{
+                    opacity: paying ? 0.5 : 1,
+                    pointerEvents: paying ? "none" : "auto",
+                  }}
+                />
+                {!payPalReady && (
+                  <p
+                    style={{
+                      fontSize: "var(--font-xs)",
+                      color: "var(--color-text-tertiary)",
+                    }}
+                  >
+                    Loading PayPal…
+                  </p>
+                )}
+              </>
+            ) : (
+              <p
+                style={{
+                  fontSize: "var(--font-xs)",
+                  color: "var(--color-text-tertiary)",
+                }}
+              >
+                Verify your mobile number, email, or social account above to pay via PayPal — or skip and register for free.
+              </p>
+            )}
+          </>
+        ) : (
+          <>
+            <Btn
+              variant="outline"
+              onClick={handleCandidateRazorpayPay}
+              disabled={paying}
+              style={{
+                width: "100%",
+                padding: "11px 0",
+                fontSize: "var(--font-sm)",
+                borderColor: "#ff9900",
+                color: "#c57600",
+                background: "#fffaf0",
+              }}
+            >
+              {paying
+                ? "Processing..."
+                : `Pay ${payCurrency} ${finalFeeAmount.toFixed(2)} via Razorpay (Optional)`}
+            </Btn>
+            {!isCandidateVerified && (
+              <p
+                style={{
+                  fontSize: "var(--font-xs)",
+                  marginTop: 8,
+                  color: "var(--color-text-tertiary)",
+                }}
+              >
+                Verify your mobile number, email, or social account above to pay now — or skip and register for free.
+              </p>
+            )}
+          </>
+        )}
+
+        {paymentMessage && (
+          <p
+            style={{
+              fontSize: "var(--font-xs)",
+              marginTop: 8,
+              color: "#A32D2D",
+            }}
+          >
+            {paymentMessage}
+          </p>
+        )}
+      </Field>
+
       <div style={{ marginBottom: 14 }}>
         <label
           style={{
@@ -1485,7 +2048,7 @@ function CandidateForm() {
           width: "100%",
           padding: "13px 0",
           fontSize: "var(--font-md)",
-          marginBottom: paidProof ? 12 : 10,
+          marginBottom: 20,
           opacity: canSubmit && !registering ? 1 : 0.75,
         }}
         onClick={() => handleCandidateSubmit()}
@@ -1493,68 +2056,9 @@ function CandidateForm() {
         {registering
           ? "Creating your account..."
           : paidProof
-          ? "Payment received · Complete Registration"
-          : "Create Account & Get Started"}
+            ? "Payment Received · Complete Registration"
+            : "Create Account & Get Started"}
       </Btn>
-      {/* Optional: pay the one-time registration fee now. Skipping is fine: the fee is
-          then collected when the candidate first applies for a job. */}
-      {!paidProof && (
-        <>
-          <Btn
-            variant="outline"
-            disabled={registering}
-            style={{
-              width: "100%",
-              padding: "12px 0",
-              fontSize: "var(--font-md)",
-              marginBottom: 8,
-            }}
-            onClick={() => {
-              if (validateCandidateForm()) setShowPayModal(true);
-            }}
-          >
-            Register &amp; Pay Now (optional)
-          </Btn>
-          <p
-            style={{
-              fontSize: "var(--font-xs)",
-              color: "var(--color-text-tertiary)",
-              textAlign: "center",
-              margin: "0 0 20px",
-            }}
-          >
-            Registration is free. If you skip payment, you will be asked to pay
-            the one-time fee when you first apply for a job.
-          </p>
-        </>
-      )}
-      {paidProof && (
-        <Alert type="success">
-          Payment received. Click &quot;Complete Registration&quot; to finish
-          creating your account. You won&apos;t be charged again.
-        </Alert>
-      )}
-      <CandidateRegistrationPaymentModal
-        show={showPayModal}
-        onClose={() => setShowPayModal(false)}
-        onSkip={() => {
-          setShowPayModal(false);
-          handleCandidateSubmit(null);
-        }}
-        onPaid={async (proof) => {
-          setPaidProof(proof);
-          setShowPayModal(false);
-          await handleCandidateSubmit(proof);
-        }}
-        credential={
-          socialAuth
-            ? { socialAccessToken: socialAuth.accessToken }
-            : { otpToken }
-        }
-        candidateName={form.name}
-        candidateEmail={form.email}
-        candidatePhone={form.mobile ? form.mobile.replace(/\D/g, "") : ""}
-      />
       {/* Social Register */}
       <div style={{ marginBottom: 26 }}>
         {/* Divider */}
