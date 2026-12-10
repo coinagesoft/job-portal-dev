@@ -67,6 +67,20 @@ const candidateProfileService = {
   },
 
   /**
+   * GET /api/recruiter/candidates/{candidateId}/documents
+   * Uploaded documents (Aadhaar, Passport, certificates...) of an UNLOCKED
+   * candidate. Each item: { documentId, documentType, label, fileType,
+   * verificationStatus, uploadedAt }. The file itself is opened through
+   * /api/recruiter/candidates/{candidateId}/documents/{documentId}/view.
+   */
+  getCandidateDocuments: async (candidateId) => {
+    const { data } = await api.get(
+      `/api/recruiter/candidates/${candidateId}/documents`,
+    );
+    return Array.isArray(data) ? data : [];
+  },
+
+  /**
    * GET /api/recruiter/candidates/{candidateId}/unlock-status?employerId=...
    */
   getUnlockStatus: async (candidateId) => {
@@ -143,7 +157,7 @@ const candidateProfileService = {
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `${candidateName.replace(/[^a-z0-9]+/gi, "_")}_CV.pdf`;
+      link.download = `Vanshay_Jobbox_${candidateName.replace(/[^a-z0-9]+/gi, "_")}_documents.pdf`;
       document.body.appendChild(link);
       link.click();
       link.remove();

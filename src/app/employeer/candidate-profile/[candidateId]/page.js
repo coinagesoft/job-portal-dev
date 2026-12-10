@@ -113,6 +113,8 @@ const EmployerCandidateProfilePage = () => {
   const [profile, setProfile] = useState(null);
   const [wallet, setWallet] = useState(null);
   const [candidateDetails, setCandidateDetails] = useState(null);
+  // Uploaded documents (Aadhaar, Passport, ...) — only loaded after unlock.
+  const [documents, setDocuments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [unlocking, setUnlocking] = useState(false);
@@ -152,8 +154,14 @@ const EmployerCandidateProfilePage = () => {
           .getCandidateDetails(candidateId)
           .catch(() => null);
         setCandidateDetails(details);
+
+        const docs = await candidateProfileService
+          .getCandidateDocuments(candidateId)
+          .catch(() => []);
+        setDocuments(docs);
       } else {
         setCandidateDetails(null);
+        setDocuments([]);
       }
     } catch (err) {
       setError(
@@ -261,7 +269,7 @@ const EmployerCandidateProfilePage = () => {
 
       const successText =
         result.message ||
-        `CV downloaded. ${result.creditsDeducted ?? 0} credit(s) used.`;
+        `CV downloaded with all uploaded documents. ${result.creditsDeducted ?? 0} credit(s) used.`;
       setActionMessage({ type: "success", text: successText });
       showToast(successText, "success");
 
@@ -461,10 +469,11 @@ const EmployerCandidateProfilePage = () => {
     <button
       className="btn btn-border"
       type="button"
+      title="Downloads one PDF: the CV first, then all uploaded documents"
       disabled={!cvAvailable || downloading}
       onClick={handleDownloadCv}
     >
-      {downloading ? "Downloading…" : "Download CV"}
+      {downloading ? "Downloading…" : "Download CV & Documents"}
     </button>
   </div>
 
@@ -542,7 +551,7 @@ const EmployerCandidateProfilePage = () => {
                     <h4>Employer Candidate View</h4>
                     <p>
                       {isUnlocked
-                        ? "This profile is unlocked. Contact details, CV, and full work records are available."
+                        ? "This profile is unlocked. Contact details, CV, uploaded documents, and full work records are available."
                         : "This profile is currently locked for employer view. Contact details, complete CV, and full work records are hidden until unlock."}
                     </p>
 
@@ -740,7 +749,7 @@ const EmployerCandidateProfilePage = () => {
                                 <i className="fi-rr-document"></i>
                               </div>
                               <div>
-                                <span className="visibility-label">Resume Download</span>
+                                <span className="visibility-label">CV + Documents Download</span>
                                 <h6 className="visibility-value">
                                   {!cvAvailable
                                     ? "Not generated yet"
@@ -750,6 +759,53 @@ const EmployerCandidateProfilePage = () => {
                                 </h6>
                               </div>
                             </div>
+
+                            {isUnlocked && documents.length > 0 && (
+                            <div className="visibility-item">
+                              <div className="visibility-icon">
+                                <i className="fi-rr-document"></i>
+                              </div>
+                              <div style={{ minWidth: 0 }}>
+                                <span className="visibility-label">
+                                  Uploaded Documents
+                                </span>
+                                  <div
+                                    style={{
+                                      display: "flex",
+                                      flexWrap: "wrap",
+                                      gap: "8px",
+                                      marginTop: "6px",
+                                    }}
+                                  >
+                                    {documents.map((doc) => (
+                                      <button
+                                        key={doc.documentId}
+                                        type="button"
+                                        title={`View ${doc.label}`}
+                                        onClick={() =>
+                                          setCertView({
+                                            path: `/api/recruiter/candidates/${candidateId}/documents/${doc.documentId}/view`,
+                                            title: doc.label,
+                                          })
+                                        }
+                                        style={{
+                                          padding: "5px 12px",
+                                          borderRadius: "999px",
+                                          background: "#fff7ea",
+                                          border: "1px solid rgba(255,163,0,0.3)",
+                                          color: "#c97e00",
+                                          fontSize: "12px",
+                                          fontWeight: 700,
+                                          cursor: "pointer",
+                                        }}
+                                      >
+                                        {doc.label}
+                                      </button>
+                                    ))}
+                                  </div>
+                              </div>
+                            </div>
+                            )}
 
                             <div className="visibility-item">
                               <div className="visibility-icon">
@@ -1255,6 +1311,7 @@ const EmployerCandidateProfilePage = () => {
                       </div>
                     )}
                   </div>
+
                 </div>
               </div>
 
