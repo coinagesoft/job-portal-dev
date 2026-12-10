@@ -218,7 +218,6 @@ function CompanyDetailsContent() {
     companyInfo.totalEmployees ||
     companyInfo.reviewCount != null ||
     companyInfo.isVerified ||
-    companyInfo.gstRegistered ||
     companyInfo.hasPoeLicence ||
     companyInfo.hasRpslLicence ||
     companyInfo.hasRegistrationCertificate ||
@@ -226,36 +225,29 @@ function CompanyDetailsContent() {
   );
 
   // Licence cards are decided by the backend from the company's registration:
+  //   Offshore                -> RPSL Licence
   //   Onshore + outside India -> POE Licence
-  //   Offshore                -> RPSL Licence / Registration Certificate
-  //   Onshore + India         -> none required (shown only if verified)
+  //   Everyone                -> Registration Certificate
   // Each entry: { code, label, status: "Verified" | "Pending" | "Rejected" | "Not Available", verifiedWith }
+  // Candidates only see "Verified" once the admin has approved the document;
+  // anything else (not uploaded, pending, rejected) reads "Not Verified".
   const licenceItems = Array.isArray(companyInfo.licences)
     ? companyInfo.licences.map((licence) => ({
         icon: "updated",
         label: licence.label,
-        value:
-          licence.status === "Verified"
-            ? licence.verifiedWith && licence.verifiedWith !== licence.label
-              ? `Verified (${licence.verifiedWith})`
-              : "Verified"
-            : licence.status === "Pending"
-              ? "Pending Verification"
-              : licence.status === "Rejected"
-                ? "Rejected"
-                : "Not Available",
+        value: licence.status === "Verified" ? "Verified" : "Not Verified",
       }))
     : // Older API responses without the `licences` list: keep the previous cards.
       [
         {
           icon: "updated",
           label: "POE Licence",
-          value: companyInfo.hasPoeLicence ? "Verified" : "Not Available",
+          value: companyInfo.hasPoeLicence ? "Verified" : "Not Verified",
         },
         {
           icon: "updated",
           label: "RPSL Licence",
-          value: companyInfo.hasRpslLicence ? "Verified" : "Not Available",
+          value: companyInfo.hasRpslLicence ? "Verified" : "Not Verified",
         },
       ];
 
@@ -325,19 +317,6 @@ function CompanyDetailsContent() {
           value: companyInfo.isVerified
             ? "Verified"
             : "Not Verified",
-        },
-        {
-          icon: "updated",
-          label: "GST Registration",
-          // Mirrors the admin's decision on the GST Certificate.
-          value:
-            companyInfo.gstStatus === "Verified" || companyInfo.gstRegistered
-              ? "Verified"
-              : companyInfo.gstStatus === "Pending"
-                ? "Pending Verification"
-                : companyInfo.gstStatus === "Rejected"
-                  ? "Rejected"
-                  : "Not Verified",
         },
         ...licenceItems,
         {
@@ -698,7 +677,6 @@ function CompanyDetailsContent() {
                         companyInfo.totalEmployees ||
                         companyInfo.reviewCount != null ||
                         companyInfo.isVerified ||
-                        companyInfo.gstRegistered ||
                         companyInfo.hasPoeLicence ||
                         companyInfo.hasRpslLicence ||
                         companyInfo.hasRegistrationCertificate ||

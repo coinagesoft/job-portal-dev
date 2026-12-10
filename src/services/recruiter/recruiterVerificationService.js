@@ -22,8 +22,13 @@ export const getVerification = async () => {
 };
 
 export const getDocumentTypes = async () => {
+  // employerId lets the backend hide documents that do not apply to this
+  // recruiter (RPSL is offshore-only, POE is onshore-outside-India-only).
+  const employerId = getEmployerId();
+
   const { data } = await api.get(
-    `/api/recruiter/verification/document-types`
+    `/api/recruiter/verification/document-types`,
+    employerId ? { params: { employerId } } : undefined
   );
 
   return data;

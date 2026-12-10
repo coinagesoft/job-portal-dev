@@ -260,13 +260,11 @@ export default function JobPreviewModal({ open, onClose, job, loading }) {
 
                 {/* RPSL Verification */}
                 {job.Verification?.isOffshore &&
-                  job.Verification?.rpslRequired &&
                   !job.Verification?.rpslVerified && (
                     <Pill>RPSL License Not Verified</Pill>
                   )}
 
                 {job.Verification?.isOffshore &&
-                  job.Verification?.rpslRequired &&
                   job.Verification?.rpslVerified && (
                     <Pill>RPSL License Verified</Pill>
                   )}

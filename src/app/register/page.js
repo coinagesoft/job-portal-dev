@@ -3790,18 +3790,17 @@ function EmployerForm() {
 
         {getLicenceRule(data.companyLocationType, data.country) === "onshoreAbroad" && (
           <Alert type="info">
-            Since your company is <strong>Onshore outside India</strong>, you'll
-            need to upload your <strong>POE License</strong> on the Licences
-            step.
+            Since your company is <strong>Onshore outside India</strong>, you
+            can upload your <strong>POE License</strong> on the Licences step
+            (optional) or later from the Verification page.
           </Alert>
         )}
 
         {getLicenceRule(data.companyLocationType, data.country) === "offshore" && (
           <Alert type="info">
-            Since your company is <strong>Offshore</strong>, you'll need to
-            upload either your <strong>RPSL License</strong> or your{" "}
-            <strong>Registration Certificate</strong> on the Licences step. A
-            POE License is not required.
+            Since your company is <strong>Offshore</strong>, you can upload
+            your <strong>RPSL License</strong> on the Licences step (optional)
+            or later from the Verification page.
           </Alert>
         )}
 
@@ -4339,14 +4338,10 @@ function EmployerForm() {
       names.push(DOC_NAME_RECRUITMENT_LICENSE);
     }
 
-    // Onshore outside India: POE License (RPSL not applicable).
-    if (licenceRule === "onshoreAbroad") {
-      names.push(DOC_NAME_POE_LICENSE);
-    }
-
-    // Offshore: RPSL License OR Registration Certificate (POE not
-    // applicable). This either/or requirement is handled separately by
-    // oneOfRequiredNames / missingRequiredDocumentNames.
+    // POE License, RPSL License and Registration Certificate are all
+    // OPTIONAL at registration: they are never added to the required list
+    // and never block or warn. RPSL is shown for Offshore only, POE for
+    // Onshore outside India only (see isHiddenDocument below).
 
     return names;
   }, [
@@ -4354,14 +4349,8 @@ function EmployerForm() {
     licenceRule,
   ]);
 
-  // Offshore: at least ONE of these must be uploaded.
-  const oneOfRequiredNames = useMemo(
-    () =>
-      licenceRule === "offshore"
-        ? [DOC_NAME_RPSL_LICENSE, DOC_NAME_REGISTRATION_CERTIFICATE]
-        : [],
-    [licenceRule]
-  );
+  // No either/or requirement any more: nothing here is mandatory.
+  const oneOfRequiredNames = useMemo(() => [], []);
 
   // Licences that don't apply to this company are hidden (and never
   // uploaded): RPSL for Onshore-outside-India, POE for Offshore.
@@ -4402,36 +4391,6 @@ function EmployerForm() {
           name !== DOC_NAME_RPSL_LICENSE
       )
       .filter((name) => !isDocumentSelected(name));
-
-    if (licenceRule === "onshoreAbroad") {
-      if (!isDocumentSelected(DOC_NAME_POE_LICENSE)) {
-        missing.push(DOC_NAME_POE_LICENSE);
-      }
-    }
-
-    if (licenceRule === "offshore") {
-      const rpslDoc = findDocument(DOC_NAME_RPSL_LICENSE);
-      const registrationDoc = findDocument(
-        DOC_NAME_REGISTRATION_CERTIFICATE
-      );
-
-      const hasRpsl = isDocumentSelected(DOC_NAME_RPSL_LICENSE);
-      const hasRegistrationCertificate = isDocumentSelected(
-        DOC_NAME_REGISTRATION_CERTIFICATE
-      );
-
-      if (!hasRpsl && !hasRegistrationCertificate) {
-        if (!rpslDoc && !registrationDoc) {
-          missing.push(
-            `${DOC_NAME_RPSL_LICENSE} or ${DOC_NAME_REGISTRATION_CERTIFICATE} (configure one in Admin)`
-          );
-        } else {
-          missing.push(
-            `${DOC_NAME_RPSL_LICENSE} or ${DOC_NAME_REGISTRATION_CERTIFICATE}`
-          );
-        }
-      }
-    }
 
     return [...new Set(missing)];
   }, [
@@ -4546,19 +4505,21 @@ function EmployerForm() {
             <li>Recruitment License is required.</li>
           )}
           {licenceRule === "onshoreAbroad" && (
-            <li>POE License is required for Onshore companies outside India.</li>
+            <li>
+              You can upload your POE License now or later from the
+              Verification page. It is optional.
+            </li>
           )}
           {licenceRule === "offshore" && (
             <li>
-              Upload either an RPSL License or a Registration Certificate
-              (POE License is not required for Offshore companies).
+              You can upload your RPSL License now or later from the
+              Verification page. It is optional.
             </li>
           )}
-          {licenceRule === "default" && (
-            <li>
-              POE and RPSL licences are optional for Onshore companies in India.
-            </li>
-          )}
+          <li>
+            Registration Certificate is optional. You can upload it now or
+            later from the Verification page.
+          </li>
         </ul>
       </Alert>
 

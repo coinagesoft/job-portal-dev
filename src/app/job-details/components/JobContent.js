@@ -10,7 +10,6 @@ import { useToast } from "@/components/Toast";
 import { getCompanyDetails } from "@/services/candidate/companyService";
 
 const verificationBadges = [
-  { key: 'gst', label: '✔ GST Verified', style: { background: '#d1fae5', color: '#065f46', border: '1px solid #6ee7b7' } },
   { key: 'recruitmentLicense', label: '✔ Recruitment Licensed', style: { background: '#dbeafe', color: '#1e40af', border: '1px solid #93c5fd' } },
   { key: 'overseas', label: '🌐 Overseas Verified', style: { background: '#e0f2fe', color: '#0369a1', border: '1px solid #7dd3fc' } },
   { key: 'backgroundCheck', label: '✔ Background Checked', style: { background: '#f3e8ff', color: '#6d28d9', border: '1px solid #c4b5fd' } },

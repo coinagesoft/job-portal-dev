@@ -973,7 +973,7 @@ const EmployerVerificationPage = () => {
                                   <div style={{ fontSize: "13px", color: "#66789c" }}>
                                     {doc.uploadedAt
                                       ? `Updated: ${formatDate(doc.uploadedAt)}`
-                                      : "Not uploaded yet"}
+                                      : "Optional · Upload to get verified by admin"}
                                   </div>
                                 </div>
 
